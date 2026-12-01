@@ -4,7 +4,7 @@
 
 // @namespace    https://admin.com
 
-// @version      2026.12.01-version8.0
+// @version      2026.12.01-version8.0.3
 
 // @description  Hypnotube 全页面汉化(本地词库+谷歌机翻)、广告净化、视频首屏居中与UI美化、视频展示页提供更多种实时排序方式、登录后自动返回原页面、音量1%精细控制(滚轮+OSD提示)、播放列表物理重构(自动聚焦当前视频)、翻译状态可视化(排队/翻译中/失败/拒译分级标记+一键重试)、跨标签页风控锁、品牌误译兜底修复
 
@@ -846,15 +846,16 @@
                     '<span id="ht-captcha-title">需要人机验证</span>' +
                     '<span id="ht-captcha-close" title="稍后再说">×</span>' +
                 '</div>' +
-                '<iframe id="ht-captcha-frame" src="' + url + '"></iframe>' +
-                '<div id="ht-captcha-hint">若上方无法显示或无法勾选，请点下方按钮在新标签页完成验证，完成后本框自动关闭并恢复翻译</div>' +
+                '<div id="ht-captcha-body" style="padding: 20px; text-align: center; color: #e0e0e0;">' +
+                    '<p style="margin-bottom: 15px;">Google 翻译服务触发了风控拦截。<br>由于安全限制，无法在弹窗内直接验证。</p>' +
+                    '<p style="margin-bottom: 20px; font-size: 13px; color: #aaa;">请点击下方按钮在新标签页完成验证，<br>验证成功后本窗口将自动关闭并恢复翻译。</p>' +
+                '</div>' +
                 '<div id="ht-captcha-actions"><span id="ht-captcha-tab">🌐 在新标签页打开验证页</span></div>' +
             '</div>';
         (document.body || document.documentElement).appendChild(mask);
         captchaMaskEl = mask;
         mask.querySelector('#ht-captcha-close').addEventListener('click', () => {
             hideCaptchaOverlay();
-            // 🆕 v8.0.1：用户暂不验证 → 把卡在「正在翻译」的项转为可重试的失败态
             sweepStuckTranslations();
         });
         mask.querySelector('#ht-captcha-tab').addEventListener('click', () => {
@@ -863,11 +864,15 @@
             } else {
                 window.open(url, '_blank');
             }
+            // 🆕 v8.0.3：点击后才开始轮询，并更新UI提示
             startCaptchaPolling();
+            const body = mask.querySelector('#ht-captcha-body');
+            if (body) {
+                body.innerHTML = '<p style="color: #4caf50;">⏳ 已打开验证页，请在新标签页完成验证...<br><span style="font-size: 12px; color: #888;">（验证成功后此窗口会自动关闭）</span></p>';
+            }
         });
-        startCaptchaPolling();
+        // 🆕 v8.0.3：移除了自动启动轮询，避免不必要的请求
     }
-
     function hideCaptchaOverlay() {
         if (captchaMaskEl) { captchaMaskEl.remove(); captchaMaskEl = null; }
     }
@@ -933,7 +938,10 @@
                         stopCaptchaPolling();
                         finishCaptcha();
                     }
-                }
+                },
+                // 🆕 v8.0.3：增加错误和超时处理，防止轮询意外中断
+                onerror: () => {},
+                ontimeout: () => {}
             });
         }, 8000);
     }
