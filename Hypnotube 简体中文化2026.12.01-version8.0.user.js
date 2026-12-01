@@ -4,7 +4,7 @@
 
 // @namespace    https://admin.com
 
-// @version      2026.12.01-version8.0.3
+// @version      2026.12.01-version8.0.4
 
 // @description  Hypnotube 全页面汉化(本地词库+谷歌机翻)、广告净化、视频首屏居中与UI美化、视频展示页提供更多种实时排序方式、登录后自动返回原页面、音量1%精细控制(滚轮+OSD提示)、播放列表物理重构(自动聚焦当前视频)、翻译状态可视化(排队/翻译中/失败/拒译分级标记+一键重试)、跨标签页风控锁、品牌误译兜底修复
 
@@ -32,13 +32,9 @@
 
 // ==/UserScript==
 
-
-
 (function () {
 
     'use strict';
-
-
 
     // ════════════════════════════════════════════════════════════════════════
 
@@ -48,23 +44,17 @@
 
     // ════════════════════════════════════════════════════════════════════════
 
-
-
     // localStorage 中存储用户偏好设置所用的键名。
 
     // 修改这里即可避免与其他脚本产生键名冲突。
 
     const STORAGE_KEY = 'hypnotube_cn_settings';
 
-
-
     // 面板在屏幕左下角的默认坐标（单位：像素）。
 
     // 若用户拖动后的位置超出屏幕，会回退到这里。
 
     const DEFAULT_POSITION = { left: 20, bottom: 20 };
-
-
 
     /**
 
@@ -90,13 +80,9 @@
 
         const PANEL_W = 300, PANEL_H = 430, margin = 20;
 
-
-
         // pos 本身必须是带数字属性的对象
 
         if (!pos || typeof pos.left !== 'number' || typeof pos.bottom !== 'number') return false;
-
-
 
         // 面板右边缘至少保留 margin px 在屏幕内
 
@@ -114,13 +100,9 @@
 
         if (pos.bottom + margin > window.innerHeight) return false;
 
-
-
         return true;
 
     }
-
-
 
     /**
 
@@ -144,8 +126,6 @@
 
             const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
 
-
-
             // 坐标越界时自动重置，并在控制台留下提示便于调试
 
             if (saved.panelPosition && !isPositionValid(saved.panelPosition)) {
@@ -155,8 +135,6 @@
                 saved.panelPosition = { ...DEFAULT_POSITION };
 
             }
-
-
 
             return saved;
 
@@ -169,8 +147,6 @@
         }
 
     }
-
-
 
     // 全局状态对象：所有模块共享同一份引用，修改属性即可同步到各处。
 
@@ -200,8 +176,6 @@
 
     );
 
-
-
     /**
 
      * 将当前 state 序列化为 JSON 并写入 localStorage。
@@ -215,8 +189,6 @@
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 
     }
-
-
 
     /**
 
@@ -244,10 +216,6 @@
 
     }
 
-
-
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 2  简体中文词库
@@ -257,8 +225,6 @@
     //      需要新增翻译时，直接在此对象中添加条目即可。
 
     // ════════════════════════════════════════════════════════════════════════
-
-
 
     // 词库对象：键为页面上出现的英文字符串，值为对应的中文译文。
 
@@ -272,10 +238,6 @@
 
     };
 
-
-
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 3  预编译正则
@@ -286,15 +248,11 @@
 
     // ════════════════════════════════════════════════════════════════════════
 
-
-
     // 用于转义正则元字符的模式，防止词库键中的特殊字符（如括号、点号）
 
     // 被正则引擎误解为语法符号。
 
     const SPECIAL_RE = /[.*+?^${}()|[\]\\]/g;
-
-
 
     /**
 
@@ -314,8 +272,6 @@
 
     }
 
-
-
     // 将词库的所有键按「长度从长到短」排序后拼接成一条交替正则。
 
     // 长词优先匹配，避免 "Search Results" 被拆成 "搜索 Results"。
@@ -325,8 +281,6 @@
         Object.keys(dict).sort((a, b) => b.length - a.length).map(escapeRe).join('|'), 'g'
 
     );
-
-
 
     /**
 
@@ -344,13 +298,9 @@
 
         if (!text) return text;
 
-        
-
         let protectedText = text;
 
         let extractedUsername = null;
-
-        
 
         // 🛡️ 动态保护 1：智能识别特定前缀/后缀格式中的用户名
 
@@ -361,8 +311,6 @@
             { pattern: /^([^-|]+?)'s\s+(profile|uploads|friends|playlists|messages|wall|videos|images|galleries)(?:\s*[-|].*)?$/i, group: 1 }
 
         ];
-
-        
 
         for (const { pattern, group } of usernamePatterns) {
 
@@ -380,8 +328,6 @@
 
         }
 
-        
-
         // 🛡️ 动态保护 2：全局用户名保护 (如果在个人主页提取到了)
 
         const globalUsername = window.__ht_current_username;
@@ -396,13 +342,9 @@
 
         }
 
-        
-
         // 🚀 核心修复：使用你原有的 dict 进行替换，彻底抛弃 lowerDict，防止脚本报错崩溃！
 
         let translated = protectedText.replace(regex, match => dict[match] || match);
-
-        
 
         // 还原全局用户名
 
@@ -420,15 +362,9 @@
 
         }
 
-        
-
         return translated;
 
     }
-
-
-
-
 
     // ════════════════════════════════════════════════════════════════════════
 
@@ -437,8 +373,6 @@
     // ════════════════════════════════════════════════════════════════════════
 
     const TRANSLATED = Symbol('translated');
-
-
 
     // 🚀 核心：定义谷歌翻译的“静态专属领地”
 
@@ -468,8 +402,6 @@
 
     ].join(',');
 
-
-
     /**
 
      * 🧠 动态领地检测：结合 CSS 选择器与 URL 上下文，精准区分同构元素
@@ -480,13 +412,9 @@
 
         if (!el || !el.closest) return false;
 
-        
-
         // 1. 命中静态领地
 
         if (el.closest(MS_TERRITORY_SELECTORS)) return true;
-
-        
 
         // 2. 动态领地：仅在播放列表页面 (URL 包含 /playlist/)，才将页面主标题划给谷歌翻译
 
@@ -498,27 +426,19 @@
 
         }
 
-        
-
         return false;
 
     }
 
-
-
     function translateTextNode(node) {
 
         if (!node || !node.nodeValue) return;
-
-        
 
         if (node.__originalText === undefined) {
 
             node.__originalText = node.nodeValue;
 
         }
-
-
 
         // 🛡️ 豁免区：精准保护个人资料页用户名及全局用户名链接
 
@@ -530,13 +450,9 @@
 
             if (parentEl.closest('.user-name') && !parentEl.closest('.sub-label')) return;
 
-
-
             // 2. 个人资料页：仅豁免用户名字段 (.profile-field-username)
 
             if (parentEl.closest('.profile-field-username .sub-desc')) return;
-
-
 
             // 3. 🚀 核心修复：评论区/好友列表用户名豁免 (精准放行性别/年龄)
 
@@ -560,8 +476,6 @@
 
             }
 
-            
-
             // 4. 豁免 URL (防止 Patreon/以太坊等链接被切碎)
 
             const trimmedText = node.nodeValue.trim();
@@ -570,27 +484,19 @@
 
         }
 
-
-
         // 🔑 核心判断：使用动态领地检测函数
 
         const isInMsTerritory = checkMsTerritory(parentEl);
 
-
-
         // 🚀 评论区专属领地：跳过本地词库，留给 TreeWalker 交给谷歌处理
 
         const isInCommentBlock = parentEl && parentEl.closest && parentEl.closest('.ajax-comments-col .block');
-
-
 
         if (isInMsTerritory || isInCommentBlock) {
 
             return; 
 
         }
-
-
 
         // 翻译开关关闭：还原本地词库翻译过的文本
 
@@ -607,8 +513,6 @@
             return;
 
         }
-
-
 
         // 翻译开关开启：本地词库处理非谷歌领地的文本
 
@@ -628,8 +532,6 @@
 
     }
 
-
-
     function translateAttributes(el) {
 
         // 🚀 核心防守 1：谷歌领地防守 (使用动态检测)
@@ -642,8 +544,6 @@
 
         if (window.location.pathname.includes('/playlist/') && el.querySelector('.title-col--normal h1')) return;
 
-
-
         // 🛡️ 核心防守 2：用户名及头像防守 (防止 title 和 alt 被本地词库切碎)
 
         // 只要元素是用户名链接，或者位于上传者容器内，直接跳过属性翻译！
@@ -654,8 +554,6 @@
 
         }
 
-
-
         // 🚀 核心修复：使用 data-* 属性存储原始值，防止网站 JS 克隆 DOM 导致引用丢失
 
         ['title', 'placeholder', 'aria-label', 'alt', 'value'].forEach(attr => {
@@ -664,15 +562,11 @@
 
             if (!value) return;
 
-
-
             const dataKey = 'data-ht-orig-' + attr;
 
             // 优先从持久化的 data-* 属性读取原始值，兜底使用当前属性值
 
             const origValue = el.getAttribute(dataKey) || value;
-
-
 
             if (state.translationEnabled) {
 
@@ -710,23 +604,15 @@
 
     }
 
-
-
     function walk(node) {
 
         if (!node) return;
 
-        
-
         // 🚀 简化 walk：不再需要复杂的 matches 跳过逻辑，全部交给 translateTextNode 同步判断
-
-        
 
         // 若节点位于控制面板内部，跳过整棵子树
 
         if (node.nodeType === Node.ELEMENT_NODE && node.closest && node.closest('#ht-panel')) return;
-
-
 
         // 文本节点：直接翻译并返回
 
@@ -738,27 +624,19 @@
 
         }
 
-
-
         // 非元素节点跳过
 
         if (node.nodeType !== Node.ELEMENT_NODE) return;
 
-
-
         // 跳过特殊标签
 
         if (['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE'].includes(node.tagName)) return;
-
-
 
         translateAttributes(node);
 
         node.childNodes.forEach(walk);
 
     }
-
-
 
     /**
 
@@ -786,8 +664,6 @@
 
     }
 
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 4.1 翻译引擎 (Google Translate 替代版)
@@ -798,23 +674,15 @@
 
     // ════════════════════════════════════════════════════════════════════════
 
-    
-
     const MS_CACHE_KEY = 'ht_translate_cache'; // 缓存键改名，与旧版隔离
 
     const CACHE_VERSION = 'v7_4_single_retry';
-
-
 
     // 🆕 v7.1：记录最近一次请求失败的原因与风控时间，供 § 4.2 状态标记显示具体失败类型
 
     let LAST_FAIL_REASON = '';
 
     let lastBlockedAt = 0;
-
-
-
-
 
     // 🆕 v8.0.2：验证弹窗（每个窗口独立弹出，验证成功后所有窗口联动关闭）
     const CAPTCHA_DONE_KEY = 'ht_captcha_done';
@@ -850,7 +718,7 @@
                     '<p style="margin-bottom: 15px;">Google 翻译服务触发了风控拦截。<br>由于安全限制，无法在弹窗内直接验证。</p>' +
                     '<p style="margin-bottom: 20px; font-size: 13px; color: #aaa;">请点击下方按钮在新标签页完成验证，<br>验证成功后本窗口将自动关闭并恢复翻译。</p>' +
                 '</div>' +
-                '<div id="ht-captcha-actions"><span id="ht-captcha-tab">🌐 在新标签页打开验证页</span></div>' +
+                '<div id="ht-captcha-actions"><span id="ht-captcha-tab">🔗 在新标签页打开验证页</span></div>' +
             '</div>';
         (document.body || document.documentElement).appendChild(mask);
         captchaMaskEl = mask;
@@ -864,7 +732,8 @@
             } else {
                 window.open(url, '_blank');
             }
-            // 🆕 v8.0.3：点击后才开始轮询，并更新UI提示
+            // 🆕 v8.0.4：点击后通知所有窗口更新UI状态
+            localStorage.setItem('ht_captcha_polling_started', String(Date.now()));
             startCaptchaPolling();
             const body = mask.querySelector('#ht-captcha-body');
             if (body) {
@@ -905,6 +774,18 @@
             autoRetryRound = 0;
             if (state.translationEnabled) translateTitlesAsync();
         }, 800);
+    });
+
+    // 🆕 v8.0.4：监听其他窗口开始验证的通知，统一更新UI状态
+    window.addEventListener('storage', e => {
+        if (e.key !== 'ht_captcha_polling_started') return;
+        // 当前窗口也有弹窗打开时，更新提示文本
+        if (captchaMaskEl) {
+            const body = captchaMaskEl.querySelector('#ht-captcha-body');
+            if (body) {
+                body.innerHTML = '<p style="color: #4caf50;">⏳ 已打开验证页，请在新标签页完成验证...<br><span style="font-size: 12px; color: #888;">（验证成功后此窗口会自动关闭）</span></p>';
+            }
+        }
     });
 
     // 🆕 v8.0.2：本标签页遇到风控时弹出验证窗口（带本地冷却，防止频繁弹出）
@@ -949,8 +830,6 @@
         if (captchaPollTimer) { clearInterval(captchaPollTimer); captchaPollTimer = null; }
     }
 
-
-
     const BRAND_BAD_RE   = /催眠\s*(?:管道|油管|管|电视|视频网|网站|tube|tv)/gi;
 
     const BRAND_BAD_TEST = /催眠\s*(?:管道|油管|管|电视|视频网|网站|tube|tv)/i;
@@ -993,8 +872,6 @@
 
     }
 
-
-
     function getMsCache() {
 
         try { 
@@ -1019,8 +896,6 @@
 
     }
 
-    
-
     function setMsCache(cache) {
 
         try {
@@ -1037,8 +912,6 @@
 
     }
 
-
-
     /**
 
      * 🚀 Google Translate 极限提速版 (大载荷 POST 全并发)
@@ -1051,8 +924,6 @@
 
         if (!texts.length) return [];
 
-        
-
         const CHUNK_SIZE = 50; 
 
         const chunks = [];
@@ -1063,11 +934,7 @@
 
         }
 
-        
-
         const SPLITTER = "\n9527\n"; 
-
-        
 
         const translateChunk = (chunk) => new Promise((resolveRaw) => {
 
@@ -1090,8 +957,6 @@
                 resolve(new Array(chunk.length).fill(null));
 
             };
-
-            
 
             GM_xmlhttpRequest({
 
@@ -1127,8 +992,6 @@
 
                                       (res.responseText && (res.responseText.includes('captcha') || res.responseText.includes('unusual traffic')));
 
-
-
                     if (isBlocked) {
 
                         lastBlockedAt = Date.now();   // 🆕 v7.1：面板提示「触发风控」
@@ -1144,8 +1007,6 @@
                         return;
 
                     }
-
-
 
                     try {
 
@@ -1201,15 +1062,11 @@
 
         });
 
-
-
         const chunkResults = await Promise.all(chunks.map(translateChunk));
 
         return chunkResults.flat();
 
     }
-
-
 
     /**
 
@@ -1230,8 +1087,6 @@
         return out;
 
     }
-
-
 
     /**
 
@@ -1269,13 +1124,9 @@
 
         if (!fragments.length) return text;
 
-
-
         // 批量孤立重发（msTranslateBatch 内部自动合并并发）
 
         const firstPass = await msTranslateBatch(fragments.map(f => protectBrands(f)));
-
-
 
         let out = text;
 
@@ -1284,8 +1135,6 @@
             const frag = fragments[i];
 
             let trans = firstPass[i] ? restoreBrands(frag, firstPass[i]) : null;
-
-
 
             // 孤立重发仍被拒译 → 小写 trick + 大小写还原（🆕 v7.2：过品牌保护）
 
@@ -1303,8 +1152,6 @@
 
             }
 
-
-
             // 只有包含中文才回写，否则保留原文（如用户名、PMV 等代号）
 
             if (trans && trans !== frag && /[\u4e00-\u9fa5]/.test(trans)) {
@@ -1318,8 +1165,6 @@
         return out;
 
     }
-
-
 
     /**
 
@@ -1345,31 +1190,21 @@
 
     }
 
-
-
     // 🚀 核心修复：将品牌保护逻辑提升至全局作用域，解决 polishLeftovers 调用报错导致翻译整体失效的问题
 
     const BRAND_PLACEHOLDER = 'Zzxqbrandxqzz'; 
 
     const BRAND_REGEX = /hypnotube/gi; 
 
-
-
     function protectBrands(text) { return text.replace(BRAND_REGEX, BRAND_PLACEHOLDER); }
-
-
 
     function restoreBrands(originalText, translatedText) {
 
         if (!translatedText || !translatedText.includes(BRAND_PLACEHOLDER)) return translatedText;
 
-
-
         let result = translatedText;
 
         const originalMatches = [...originalText.matchAll(BRAND_REGEX)];
-
-        
 
         for (let i = 0; i < originalMatches.length; i++) {
 
@@ -1383,15 +1218,11 @@
 
     }
 
-
-
     let msRunSeq = 0;        // 🆕 v8.0.1：运行代次，用于让被取代的旧批次自行退出
 
     let msRunning = false;   // 🆕 v8.0.1：并发保护，避免多个翻译循环互相覆盖标记
 
     let msPendingRerun = false;
-
-
 
     /**
 
@@ -1405,13 +1236,9 @@
 
         repairBrandMistranslation();
 
-
-
         // 🆕 v8.0.1：先清扫上一轮遗留的卡死标记，再开始本轮
 
         sweepStuckTranslations();
-
-
 
         // 🆕 v8.0.1：并发保护——已有批次在飞时不重复启动，结束后自动补跑一轮
 
@@ -1440,8 +1267,6 @@
         }
 
     }
-
-
 
     /**
 
@@ -1495,11 +1320,7 @@
 
     }
 
-
-
     async function translatePass(myRunSeq) {
-
-        
 
         // 🚀 核心修复：脏数据清洗 (专治旧版遗留或 API 抽风导致的“假死”状态)
 
@@ -1529,15 +1350,11 @@
 
         });
 
-
-
         const cache = getMsCache();
 
         const nodesMap = new Map(); 
 
         const attrNodesMap = new Map(); 
-
-
 
         // 1. 收集常规元素节点 (标题、简介、标签、播放列表小部件、描述文本)
 
@@ -1547,17 +1364,11 @@
 
             if (el.classList.contains('ht-ms-done')) return;
 
-            
-
             const text = el.textContent.trim();
 
             if (!text || text.length < 2 || /[\u4e00-\u9fa5]/.test(text)) return;
 
-            
-
             if (!el.__origText) el.__origText = text;
-
-            
 
             if (cache[text]) {
 
@@ -1571,13 +1382,9 @@
 
                 span.setAttribute('data-ht-orig', text);
 
-                
-
                 el.innerHTML = '';
 
                 el.appendChild(span);
-
-                
 
                 el.__ms_replacedBy = span;
 
@@ -1595,8 +1402,6 @@
 
         });
 
-
-
         // 2. 收集动态领地元素 (播放列表页主标题)
 
         // 仅在 URL 包含 /playlist/ 时生效，精准翻译播放列表名称
@@ -1610,8 +1415,6 @@
                 const text = el.textContent.trim();
 
                 if (!text || text.length < 2 || /[\u4e00-\u9fa5]/.test(text)) return;
-
-                
 
                 if (!el.__origText) el.__origText = text;
 
@@ -1627,13 +1430,9 @@
 
                     span.setAttribute('data-ht-orig', text);
 
-                    
-
                     el.innerHTML = '';
 
                     el.appendChild(span);
-
-                    
 
                     el.__ms_replacedBy = span;
 
@@ -1653,8 +1452,6 @@
 
         }
 
-
-
         // 3. 单独处理浏览器标签页标题
 
         const originalTitle = document.title.trim();
@@ -1662,8 +1459,6 @@
         if (originalTitle && originalTitle.length > 2 && !/[\u4e00-\u9fa5]/.test(originalTitle)) {
 
             if (!document.__origTitle) document.__origTitle = originalTitle;
-
-            
 
             if (cache[originalTitle]) {
 
@@ -1680,8 +1475,6 @@
             }
 
         }
-
-
 
         // 4. 收集评论区文本节点 (使用 span 包裹以支持渐变色，并建立双向引用)
 
@@ -1705,25 +1498,17 @@
 
             });
 
-
-
             let textNode;
 
             while (textNode = walker.nextNode()) {
 
                 if (textNode.__ms_done) continue;
 
-
-
                 const text = textNode.nodeValue.trim();
 
                 if (text.length < 2 || /[\u4e00-\u9fa5]/.test(text)) continue;
 
-
-
                 if (!textNode.__origText) textNode.__origText = textNode.nodeValue;
-
-
 
                 if (cache[text]) {
 
@@ -1738,8 +1523,6 @@
                     span.setAttribute('data-ht-orig', textNode.nodeValue);
 
                     textNode.parentNode.replaceChild(span, textNode);
-
-
 
                     textNode.__ms_replacedBy = span;
 
@@ -1759,15 +1542,11 @@
 
         });
 
-
-
         // 5. 收集 title 和 alt 属性
 
         document.querySelectorAll(MS_TERRITORY_SELECTORS).forEach(el => {
 
             if (el.tagName === 'TITLE') return;
-
-
 
             const linkEl = el.closest('a[title]') || (el.hasAttribute('title') ? el : null);
 
@@ -1796,8 +1575,6 @@
                 }
 
             }
-
-
 
             const imgEl = el.closest('a')?.querySelector('img[alt]') || (el.tagName === 'IMG' && el.hasAttribute('alt') ? el : null);
 
@@ -1829,13 +1606,9 @@
 
         });
 
-
-
         // 🆕 v7.1：本轮所有待翻译目标先标记为「排队中」，用户立刻能看到哪些块在等待
 
         nodesMap.forEach((items, text) => items.forEach(it => markTarget(it, 'pending', text)));
-
-
 
         const allTexts = [...new Set([...nodesMap.keys(), ...attrNodesMap.keys()])];
 
@@ -1849,15 +1622,11 @@
 
         }
 
-
-
         // 🚀 核心提速：带并发限制的 Promise 池 (限制同时最多 3 个请求，完美避开 Google 瞬间并发风控)
 
         const CONCURRENCY_LIMIT = 3;
 
         const executing = new Set();
-
-
 
         const runBatch = async (batch) => {
 
@@ -1875,15 +1644,11 @@
 
             if (msRunSeq !== myRunSeq) return;   // 🆕 v8.0.1：请求回来后先验代次，过期批次直接丢弃结果
 
-            
-
             for (let idx = 0; idx < batch.length; idx++) {
 
                 const text = batch[idx];
 
                 const raw = results[idx];
-
-                
 
                 // 🛡️ 第 0 层：API 失败（风控/网络/分隔符断裂）→ 不碰文本，标红等待重试
 
@@ -1899,17 +1664,11 @@
 
                 }
 
-                
-
                 let finalResult = restoreBrands(text, raw);
-
-                
 
                 // 1. 季集模式转换 (全自动)
 
                 finalResult = applySeasonPatterns(finalResult);
-
-                
 
                 // 2. 残料二次翻译：抠出英文残料孤立重发谷歌 (全自动，零词库依赖)
 
@@ -1918,8 +1677,6 @@
                 finalResult = await polishLeftovers(finalResult);
 
                 finalResult = guardBrands(text, finalResult);
-
-                
 
                 if (finalResult === text) {
 
@@ -1947,11 +1704,7 @@
 
                 }
 
-                
-
                 cache[text] = finalResult;
-
-                
 
                 (nodesMap.get(text) || []).forEach(item => {
 
@@ -2013,13 +1766,9 @@
 
                 });
 
-                
-
                 // 🆕 v7.1：译文已回写 → 撤掉状态标记，交回蓝粉白渐变表达「已完成」
 
                 (nodesMap.get(text) || []).forEach(item => markTarget(item, 'done', text));
-
-
 
                 (attrNodesMap.get(text) || []).forEach(item => {
 
@@ -2035,15 +1784,11 @@
 
         };
 
-
-
         // 🚀 流水线调度：保证天空中最多个只有 CONCURRENCY_LIMIT 个请求在飞
 
         for (let i = 0; i < allTexts.length; i += 50) {
 
             const batch = allTexts.slice(i, i + 50);
-
-            
 
             const p = runBatch(batch)
 
@@ -2057,11 +1802,7 @@
 
                 });
 
-                
-
             executing.add(p);
-
-            
 
             // 当并发数达到上限时，暂停循环，等待任意一个请求完成腾出位置
 
@@ -2073,19 +1814,13 @@
 
         }
 
-        
-
         // 等待最后剩下的请求全部完成
 
         await Promise.all(executing);
 
-        
-
         // 🚀 IO 优化：全部完成后再统一写一次 localStorage，避免频繁写盘卡顿
 
         setMsCache(cache);
-
-
 
         // 🆕 v7.1：刷新状态总览，并为失败项安排自动重试
 
@@ -2094,8 +1829,6 @@
         scheduleAutoRetry();
 
     }
-
-
 
     function restoreTitles() {
 
@@ -2106,8 +1839,6 @@
         clearTimeout(autoRetryTimer);
 
         autoRetryRound = 0;
-
-
 
         // 1. 还原普通元素文本 (支持被 span 包裹的元素，优先读取 data-ht-orig 防止 DOM 克隆导致引用丢失)
 
@@ -2135,8 +1866,6 @@
 
         });
 
-
-
         // 2. 🛡️ 还原文档标题
 
         if (document.__origTitle) {
@@ -2146,8 +1875,6 @@
             delete document.__ms_title_done;
 
         }
-
-
 
         // 3. 还原评论区被替换的 span (优先读取 data-ht-orig 兜底 JS 引用)
 
@@ -2166,8 +1893,6 @@
             }
 
         });
-
-
 
         // 4. 还原属性 (优先读取 data-ht-orig-* 兜底 JS 引用)
 
@@ -2195,15 +1920,11 @@
 
         });
 
-
-
         // 🆕 v7.1：还原后刷新统计（此时应全部归零）
 
         refreshStatusStats();
 
     }
-
-
 
     // ════════════════════════════════════════════════════════════════════════
 
@@ -2237,8 +1958,6 @@
 
     // ════════════════════════════════════════════════════════════════════════
 
-
-
     // 状态 → 装饰 class 映射
 
     const ST_CLASS = {
@@ -2253,13 +1972,9 @@
 
     };
 
-
-
     // 状态优先级：同一元素内多段文本时，最坏的状态决定整体外观
 
     const ST_RANK = { same: 1, pending: 2, working: 3, failed: 4 };
-
-
 
     // 悬浮提示用的中文状态名
 
@@ -2274,8 +1989,6 @@
         same:    '引擎拒译（保留原文）'
 
     };
-
-
 
     // 失败原因 → 人类可读文案（由 § 4.1 的 LAST_FAIL_REASON 提供）
 
@@ -2295,8 +2008,6 @@
 
     };
 
-
-
     const AUTO_RETRY_MAX = 3;          // 失败项自动重试的最大轮数
 
     let autoRetryTimer  = null;        // 自动重试定时器
@@ -2307,8 +2018,6 @@
 
     let statsTimer      = null;        // 统计刷新防抖定时器
 
-
-
     /** 取（或初始化）元素上的「翻译单元 → 状态」登记表 */
 
     function unitsOf(el) {
@@ -2318,8 +2027,6 @@
         return el.__htStUnits;
 
     }
-
-
 
     /** 依据登记表重算元素的聚合状态，并同步 class 与 data-* */
 
@@ -2365,8 +2072,6 @@
 
     }
 
-
-
     /**
 
      * 登记/更新某个翻译单元的状态。
@@ -2395,8 +2100,6 @@
 
     }
 
-
-
     /** 彻底清除单个元素的状态标记 */
 
     function clearStatus(el) {
@@ -2409,8 +2112,6 @@
 
     }
 
-
-
     /** 只摘掉装饰 class，保留 data-*（状态标记开关关闭时用） */
 
     function stripStatusClasses() {
@@ -2420,8 +2121,6 @@
             .forEach(el => Object.keys(ST_CLASS).forEach(k => el.classList.remove(ST_CLASS[k])));
 
     }
-
-
 
     /** 清除全页状态标记（关闭汉化 / 还原时调用） */
 
@@ -2437,8 +2136,6 @@
 
     }
 
-
-
     /** 状态标记开关打开时，按 data-* 重新贴回装饰 */
 
     function refreshStatusDecorations() {
@@ -2446,8 +2143,6 @@
         document.querySelectorAll('[data-ht-status]').forEach(applyAggregate);
 
     }
-
-
 
     /**
 
@@ -2493,8 +2188,6 @@
 
     }
 
-
-
     /** 统计时排除面板自身与被视觉隐藏的原生播放列表（避免重复计数） */
 
     function visibleTargets(selector) {
@@ -2508,8 +2201,6 @@
         );
 
     }
-
-
 
     /** 汇总全页各状态数量 */
 
@@ -2541,8 +2232,6 @@
 
     }
 
-
-
     /** 只在文本真正变化时写入，避免无意义的 DOM 变动 */
 
     function setText(el, v) {
@@ -2550,8 +2239,6 @@
         if (el && el.textContent !== String(v)) el.textContent = String(v);
 
     }
-
-
 
     /** 防抖刷新统计（翻译过程中会被高频调用） */
 
@@ -2565,10 +2252,6 @@
 
     function refreshStatusStats() { scheduleStatsRefresh(); }
 
-
-
-
-
     /** 把统计结果渲染到面板：数字、色块、重试按钮、说明文字、底部状态栏 */
 
     function renderStats() {
@@ -2581,8 +2264,6 @@
 
         const blockedRecently = (Date.now() - lastBlockedAt) < 60000;
 
-
-
         setText(document.getElementById('ht-num-done'), s.done);
 
         setText(document.getElementById('ht-num-work'), busy);
@@ -2591,8 +2272,6 @@
 
         setText(document.getElementById('ht-num-same'), s.same);
 
-
-
         const workChip = document.getElementById('ht-chip-work');
 
         if (workChip) workChip.classList.toggle('busy', busy > 0);
@@ -2600,8 +2279,6 @@
         const failChip = document.getElementById('ht-chip-fail');
 
         if (failChip) failChip.classList.toggle('alert', s.failed > 0);
-
-
 
         // 重试按钮：无失败项时「变灰不可用」，而不是隐藏，保持界面稳定
 
@@ -2618,10 +2295,6 @@
             setText(retryBtn, '重试失败项');
 
         }
-
-
-
-
 
         // 底部状态栏联动
 
@@ -2641,12 +2314,6 @@
 
         if (dot) dot.classList.toggle('warn', false);
 
-
-
-
-
-
-
         const total = s.done + busy + s.failed + s.same;
 
         const fill = document.getElementById('ht-st-bar-fill');
@@ -2657,13 +2324,9 @@
 
         if (bar) bar.classList.toggle('busy', busy > 0);
 
-
-
         syncPlaylistCards();
 
     }
-
-
 
     /**
 
@@ -2679,8 +2342,6 @@
 
         if (!cards.length) return;
 
-
-
         const byOrig = new Map();
 
         document.querySelectorAll('.playlist-widget .pl-items .title').forEach(n => {
@@ -2694,8 +2355,6 @@
             if (orig) byOrig.set(String(orig).trim(), n);
 
         });
-
-
 
         cards.forEach(t => {
 
@@ -2753,8 +2412,6 @@
 
     }
 
-
-
     /** 失败项自动重试（退避递增，最多 AUTO_RETRY_MAX 轮，之后交给手动按钮） */
 
     function scheduleAutoRetry() {
@@ -2803,8 +2460,6 @@
 
     }
 
-
-
     /** 面板「重试失败项」按钮 */
 
     function retryFailedNow() {
@@ -2825,14 +2480,6 @@
 
     }
 
-
-
-
-
-
-
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 5  页面精简
@@ -2842,8 +2489,6 @@
     //      相比直接 removeChild，CSS 隐藏可以随时撤销，且不会触发页面重新布局。
 
     // ════════════════════════════════════════════════════════════════════════
-
-
 
     // 需要隐藏的元素 CSS 选择器列表。
 
@@ -2855,13 +2500,9 @@
 
     ];
 
-
-
     // 对 <style> 元素保持引用，以便在"关闭净化"时直接移除整个标签。
 
     let hideStyle = null;
-
-
 
     /**
 
@@ -2884,8 +2525,6 @@
             hideStyle = null;
 
         }
-
-
 
         // 2. 关闭净化时：安全还原 <main> 标签并退出
 
@@ -2919,15 +2558,11 @@
 
         }
 
-
-
         // 3. 开启净化：注入隐藏广告 CSS + 播放器限制 CSS + 顶栏 UI 优化 CSS
 
         hideStyle = document.createElement('style');
 
         let cssRules = hideSelectors.map(s => s + '{display:none !important;}').join('');
-
-        
 
         // 🎯 核心修复与 UI 优化集合
 
@@ -2971,8 +2606,6 @@
 
             }
 
-
-
             /* --- B. 顶栏搜索框居中优化 (修复宽度问题) --- */
 
             #main-header .row {
@@ -3009,8 +2642,6 @@
 
             }
 
-
-
             /* --- C. 用户名完整显示，防止截断 --- */
 
             #main-header .user-name,
@@ -3037,13 +2668,9 @@
 
         `;
 
-        
-
         hideStyle.textContent = cssRules;
 
         document.head.appendChild(hideStyle);
-
-
 
         // 4. 安全替换 <main> 为 <aside>（不破坏内部视频播放器的 JS 绑定）
 
@@ -3057,23 +2684,17 @@
 
                 const asideEl = document.createElement('aside');
 
-
-
                 for (const attr of mainEl.attributes) {
 
                     asideEl.setAttribute(attr.name, attr.value);
 
                 }
 
-
-
                 while (mainEl.firstChild) {
 
                     asideEl.appendChild(mainEl.firstChild);
 
                 }
-
-
 
                 mainEl.replaceWith(asideEl);
 
@@ -3085,8 +2706,6 @@
 
     }
 
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 6  控制面板样式
@@ -3097,33 +2716,23 @@
 
     // ════════════════════════════════════════════════════════════════════════
 
-
-
     STYLE(
 
         // ── 面板根容器：fixed 定位，坐标由 state.panelPosition 初始化 ──
 
         '#ht-panel{position:fixed;z-index:999999;left:' + state.panelPosition.left + 'px;bottom:' + state.panelPosition.bottom + 'px;width:300px;user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}' +
 
-        
-
         // ── 卡片容器：圆角磨砂玻璃效果，深色半透明背景 ──
 
         '#ht-card{border-radius:20px;overflow:hidden;border:1.5px solid rgba(245,169,184,0.30);box-shadow:0 28px 56px rgba(0,0,0,0.60),0 0 0 1px rgba(255,255,255,0.07),inset 0 1px 0 rgba(255,255,255,0.12);background:linear-gradient(160deg,rgba(12,22,58,0.97) 0%,rgba(5,10,30,0.98) 100%);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);}' +
-
-
 
         // ── 顶部彩条：跨性别旗帜五色渐变，纯装饰 ──
 
         '#ht-trans-stripe{height:5px;background:linear-gradient(90deg,#5BCEFA 0%,#5BCEFA 20%,#F5A9B8 20%,#F5A9B8 40%,#ffffff 40%,#ffffff 60%,#F5A9B8 60%,#F5A9B8 80%,#5BCEFA 80%,#5BCEFA 100%);opacity:0.92;}' +
 
-
-
         // ── 头部区：含 Logo、标题、最小化按钮、拖动手柄 ──
 
         '#ht-header{cursor:move;padding:14px 16px 13px;display:flex;align-items:center;gap:11px;border-bottom:1px solid rgba(245,169,184,0.18);background:linear-gradient(135deg,rgba(91,206,250,0.22) 0%,rgba(245,169,184,0.18) 55%,rgba(255,255,255,0.08) 100%);}' +
-
-
 
         // ── Logo 容器：白底圆角，overflow:hidden 裁剪 SVG 四角 ──
 
@@ -3131,31 +2740,21 @@
 
         '#ht-logo:hover{border-color:rgba(91,206,250,0.60);box-shadow:0 2px 14px rgba(91,206,250,0.35);}' +
 
-
-
         // ── Logo 内的 SVG / img：铺满容器 ──
 
         '#ht-logo svg,#ht-logo img{width:100%;height:100%;display:block;object-fit:cover;}' +
-
-
 
         // ── 标题文字区 ──
 
         '#ht-title-wrap{flex:1;min-width:0;}' +
 
-
-
         // ── 主标题：蓝→白→粉渐变文字 ──
 
         '#ht-title{font-size:13px;font-weight:800;background:linear-gradient(90deg,#5BCEFA 0%,#c8e8ff 40%,#F5A9B8 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;letter-spacing:0.02em;line-height:1.2;white-space:nowrap;}' +
 
-        
-
         // ─ 副标题：版本号等次要信息，低调粉色 ──
 
         '#ht-subtitle{font-size:10px;color:rgba(245,169,184,0.50);line-height:1.3;margin-top:2px;letter-spacing:0.03em;}' +
-
-
 
         // ── 最小化按钮：圆形，悬停时发光 ──
 
@@ -3163,15 +2762,11 @@
 
         '#ht-minimize-btn:hover{background:rgba(91,206,250,0.28);border-color:rgba(91,206,250,0.70);color:#fff;box-shadow:0 0 10px rgba(91,206,250,0.45);}' +
 
-
-
         // ── 拖动手柄：2×3 点阵，视觉提示此处可拖动 ──
 
         '#ht-grip{flex-shrink:0;display:grid;grid-template-columns:repeat(2,4px);gap:3px;opacity:0.28;}' +
 
         '#ht-grip span{display:block;width:3px;height:3px;border-radius:50%;background:rgba(245,169,184,0.80);}' +
-
-
 
         // ── 可折叠区域：通过 max-height + opacity 实现平滑展开/收起动画 ──
 
@@ -3179,13 +2774,9 @@
 
         '#ht-collapsible.minimized{max-height:0;opacity:0;}' +
 
-
-
         // ── 面板主体：开关行的容器 ──
 
         '#ht-body{padding:11px 13px;}' +
-
-
 
         // ── 每一行开关：图标 + 文字 + Toggle ──
 
@@ -3194,8 +2785,6 @@
         '.ht-row:last-child{margin-bottom:0;}' +
 
         '.ht-row:hover{background:rgba(91,206,250,0.06);}' +
-
-
 
         // ── 行图标：圆角方块，开/关时背景色不同 ──
 
@@ -3209,8 +2798,6 @@
 
         '.ht-icon-off-h{background:rgba(255,255,255,0.07);}' +
 
-
-
         // ── 行文字标签 ──
 
         '.ht-label-wrap{flex:1;min-width:0;}' +
@@ -3223,15 +2810,11 @@
 
         '.ht-desc{font-size:10.5px;color:rgba(245,169,184,0.38);line-height:1.3;margin-top:1px;}' +
 
-
-
         // ── Toggle 开关外壳 ──
 
         '.ht-toggle{flex-shrink:0;position:relative;width:44px;height:25px;cursor:pointer;}' +
 
         '.ht-toggle input{opacity:0;width:0;height:0;position:absolute;}' +
-
-
 
         // ── 滑轨：开/关时背景色与阴影不同 ──
 
@@ -3243,8 +2826,6 @@
 
         '.ht-slider-off{background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.14);}' +
 
-
-
         // ── 滑块圆点：弹性动画，给用户明确的视觉反馈 ─
 
         '.ht-thumb{position:absolute;top:3.5px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,0.40);transition:left 0.25s cubic-bezier(.34,1.56,.64,1);}' +
@@ -3253,15 +2834,11 @@
 
         '.ht-thumb-off{left:3px;}' +
 
-
-
         // ── 底部状态栏 ──
 
         '#ht-footer{margin:2px 13px 13px;padding:8px 13px;border-radius:11px;background:linear-gradient(135deg,rgba(91,206,250,0.06),rgba(245,169,184,0.06));border:1px solid rgba(245,169,184,0.12);display:flex;align-items:center;justify-content:space-between;}' +
 
         '#ht-status{display:flex;align-items:center;gap:7px;font-size:10.5px;color:rgba(255,255,255,0.42);}' +
-
-
 
         // ── 状态指示灯：active 时蓝色呼吸动画，inactive 时暗灰 ──
 
@@ -3273,13 +2850,9 @@
 
         '@keyframes ht-pulse{0%,100%{opacity:1;}50%{opacity:0.35;}}' +
 
-
-
         // ── 右侧操作提示文字 ──
 
         '#ht-hint{font-size:10px;color:rgba(245,169,184,0.30);}' +
-
-
 
         // ── 视频标题谷歌翻译渐变效果 ──
 
@@ -3297,21 +2870,15 @@
 
         '}' +
 
-        
-
         // ── 面板内版权页：独占面板空间，隐藏顶部标题栏 ──
 
         '#ht-about{display:none;padding:28px 20px 20px;text-align:center;height:100%;box-sizing:border-box;}' +
 
         '#ht-about.visible{display:flex;flex-direction:column;align-items:center;justify-content:center;}' +
 
-
-
         '#ht-about-logo{width:56px;height:56px;border-radius:14px;overflow:hidden;background:#fff;border:1.5px solid rgba(245,169,184,0.45);margin-bottom:14px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 18px rgba(91,206,250,0.25),0 4px 14px rgba(0,0,0,0.30);}' +
 
         '#ht-about-logo svg,#ht-about-logo img{width:100%;height:100%;object-fit:cover;}' +
-
-
 
         '#ht-about-name{font-size:15px;font-weight:800;background:linear-gradient(90deg,#5BCEFA 0%,#c8e8ff 40%,#F5A9B8 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;line-height:1.3;margin-bottom:3px;}' +
 
@@ -3321,27 +2888,19 @@
 
         '#ht-about-author{font-size:12px;font-weight:700;color:rgba(255,255,255,0.80);margin-bottom:16px;letter-spacing:0.02em;}' +
 
-
-
         '#ht-about-link{display:inline-flex;align-items:center;gap:6px;padding:8px 24px;border-radius:9px;border:1.5px solid rgba(91,206,250,0.30);background:linear-gradient(135deg,rgba(91,206,250,0.08),rgba(245,169,184,0.08));color:#5BCEFA;font-size:11px;font-weight:700;text-decoration:none;transition:all 0.25s;letter-spacing:0.02em;}' +
 
         '#ht-about-link:hover{border-color:rgba(91,206,250,0.60);background:linear-gradient(135deg,rgba(91,206,250,0.20),rgba(245,169,184,0.15));color:#fff;box-shadow:0 0 14px rgba(91,206,250,0.30);transform:translateY(-1px);}' +
 
         '#ht-about-link::before{content:"🔗";font-size:10px;}' +
 
-
-
         '#ht-about-back{margin-top:18px;font-size:10px;color:rgba(255,255,255,0.25);cursor:pointer;transition:color 0.2s;letter-spacing:0.03em;}' +
 
         '#ht-about-back:hover{color:rgba(245,169,184,0.70);}' +
 
-        
-
         // ── header 行整体启用 flex 垂直居中，确保占满全宽 ──
 
         '.box-container header.row{display:flex !important;align-items:center !important;width:100% !important;}' +
-
-        
 
         // ── 标题列与内部容器同步启用 flex 垂直居中，占满剩余空间 ──
 
@@ -3349,13 +2908,9 @@
 
         '.box-container header.row .title-inner-col{display:flex !important;align-items:center !important;flex-wrap:nowrap !important;width:100% !important;}' +
 
-        
-
         // ── h1 标题自身消除默认 margin，并利用 auto margin 将右侧按钮组推至最右边 ──
 
         '.box-container header.row .title-inner-col h1{margin:0 auto 0 0 !important;line-height:1 !important;}' +
-
-        
 
         // ── filter-sm 列容器垂直居中，消除自身撑高 ──
 
@@ -3363,21 +2918,15 @@
 
         '.box-container header.row .filter-sm-inner-col{display:flex !important;align-items:center !important;}' +
 
-        
-
         // ── 强制 filter-sort 容器水平排列且垂直居中 ──
 
         '.box-container header.row .filter-sort{display:flex !important;flex-direction:row !important;align-items:center !important;gap:10px !important;}' +
 
         '.box-container header.row .filter-sort .fake-filter{margin:0 !important;}' +
 
-        
-
         // ── fake-filter 下拉按钮自身垂直居中（消除 line-height 偏移）──
 
         '.box-container header.row .fake-selected{display:inline-flex !important;align-items:center !important;margin:0 !important;line-height:1 !important;}' +
-
-        
 
         // ─ 播放列表实时排序下拉菜单（跨性别配色，水平排列）──
 
@@ -3401,15 +2950,11 @@
 
         '.ht-sort-btn:hover .ht-sort-arrow{opacity:1;transform:rotate(180deg);}' +
 
-
-
         // ── § 15 播放列表重构专属样式 (最终修复版) ──
 
         // 1. 视觉隐藏原生 Owl Carousel (不锁死 display 属性，允许网站 JS 正常切换)
 
         '.playlist-widget.ht-rebuilt .pl-items{position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;opacity:0 !important;pointer-events:none !important;margin:0 !important;padding:0 !important;border:0 !important;}' +
-
-        
 
         // 2. 自定义横向滚动容器
 
@@ -3421,15 +2966,11 @@
 
         '.ht-pl-track{display:flex;gap:10px;width:max-content;}' +
 
-        
-
         // 3. 视频卡片样式 (增加 padding 防止高亮被裁)
 
         '.ht-pl-card{width:160px;flex-shrink:0;text-decoration:none;color:inherit;display:block;transition:all 0.2s;border-radius:8px;padding:4px;box-sizing:border-box;}' +
 
         '.ht-pl-card:hover{transform:translateY(-3px);background:rgba(255,255,255,0.05);}' +
-
-        
 
         // 4. 高亮样式 (改用背景色+图片边框，确保显示完整)
 
@@ -3443,8 +2984,6 @@
 
         '.ht-pl-card .time{position:absolute;bottom:4px;right:4px;background:rgba(0,0,0,0.85);color:#fff;padding:2px 5px;border-radius:4px;font-size:11px;font-weight:bold;z-index:2;}' +
 
-        
-
         // 5. 标题样式 (默认灰色，翻译后跨性别渐变，兼容内部 span)
 
         '.ht-pl-card .title{font-size:13px;margin-top:6px;line-height:1.3;color:#888 !important;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;transition:all 0.3s;}' +
@@ -3455,15 +2994,11 @@
 
         '.ht-pl-card.active .title.ht-translated, .ht-pl-card.active .title.ht-translated .video-title-translated{font-weight:800;}' +
 
-        
-
         // 6. 左右箭头按钮 (跨性别配色)
 
         '.ht-pl-btn{width:36px;height:36px;border-radius:50%;background:rgba(91,206,250,0.15);border:1px solid rgba(91,206,250,0.4);color:#5BCEFA;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;transition:all 0.2s;font-size:18px;}' +
 
         '.ht-pl-btn:hover{background:rgba(91,206,250,0.3);color:#fff;box-shadow:0 0 8px rgba(91,206,250,0.4);}' +
-
-
 
         // ── 🆕 v7.1 翻译状态标记（只加下划线/描边/伪元素，绝不动文字颜色与背景）──
 
@@ -3471,25 +3006,17 @@
 
         '.ht-st-pending::after{content:"…";font-size:0.85em;margin-left:4px;color:rgba(91,206,250,0.60);-webkit-text-fill-color:rgba(91,206,250,0.60);}' +
 
-
-
         '.ht-st-working{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:rgba(91,206,250,0.85);text-decoration-thickness:1px;text-underline-offset:3px;animation:ht-st-breathe 1.4s ease-in-out infinite;}' +
 
         '.ht-st-working::after{content:"";display:inline-block;width:8px;height:8px;margin-left:6px;vertical-align:middle;border-radius:50%;border:2px solid rgba(91,206,250,0.30);border-top-color:#5BCEFA;animation:ht-st-spin .75s linear infinite;}' +
-
-
 
         '.ht-st-failed{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:rgba(255,107,129,0.90);text-decoration-thickness:1px;text-underline-offset:3px;outline:1px dashed rgba(255,107,129,0.55);outline-offset:2px;border-radius:3px;}' +
 
         '.ht-st-failed::after{content:"⚠";font-size:0.85em;margin-left:5px;color:#FF6B81;-webkit-text-fill-color:#FF6B81;}' +
 
-
-
         '.ht-st-same{text-decoration-line:underline;text-decoration-style:dotted;text-decoration-color:rgba(255,255,255,0.28);text-decoration-thickness:1px;text-underline-offset:3px;}' +
 
         '.ht-st-same::after{content:"⊘";font-size:0.85em;margin-left:5px;color:rgba(255,255,255,0.38);-webkit-text-fill-color:rgba(255,255,255,0.38);}' +
-
-
 
         '@keyframes ht-st-spin{to{transform:rotate(360deg);}}' +
 
@@ -3498,8 +3025,6 @@
         '@media (prefers-reduced-motion:reduce){.ht-st-working,.ht-st-working::after,.ht-chip-work.busy i{animation:none;}}' +
 
         '.ht-pl-card .title.ht-st-failed{outline-offset:1px;}' +
-
-
 
         // ── v7.6 状态总览（#ht-panel 提权，压过站点默认样式）──
 
@@ -3583,8 +3108,6 @@
 
         '#ht-panel #ht-dot.warn{background:#FF6B81;box-shadow:0 0 8px rgba(255,107,129,0.90);}' +
 
-
-
         // ── v8.0 验证弹窗遮罩（iframe 内嵌）──
 
         '#ht-captcha-mask{position:fixed;inset:0;z-index:1000002;display:flex;align-items:center;justify-content:center;background:rgba(4,7,18,0.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}' +
@@ -3613,10 +3136,6 @@
 
     );
 
-
-
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 7  创建控制面板
@@ -3624,8 +3143,6 @@
     //      构建面板 DOM、绑定事件，以及 Logo SVG 占位符说明。
 
     // ════════════════════════════════════════════════════════════════════════
-
-
 
     // ── Logo SVG 占位符 ──────────────────────────────────────────────────
 
@@ -3646,8 +3163,6 @@
         '</svg>';
 
         /* ↑↑↑ 替换到这里结束 ↑↑↑ */
-
-
 
     /**
 
@@ -3671,8 +3186,6 @@
 
         document.getElementById('ht-thumb-t').className  = 'ht-thumb ' + (tOn ? 'ht-thumb-on'     : 'ht-thumb-off');
 
-
-
         // ── 净化开关行 ──
 
         const hOn = state.hideElementsEnabled;
@@ -3684,8 +3197,6 @@
         document.getElementById('ht-slider-h').className = 'ht-slider ' + (hOn ? 'ht-slider-on-h' : 'ht-slider-off');
 
         document.getElementById('ht-thumb-h').className  = 'ht-thumb ' + (hOn ? 'ht-thumb-on'     : 'ht-thumb-off');
-
-
 
         // ── 🆕 v7.1 状态标记开关行 ──
 
@@ -3703,8 +3214,6 @@
 
         if (legendBox) legendBox.classList.toggle('show', !!state.statusLegendOpen);
 
-
-
         // ── 底部状态指示灯与文字 ──
 
         const anyOn = tOn || hOn;
@@ -3712,8 +3221,6 @@
         document.getElementById('ht-dot').className = anyOn ? 'active' : 'inactive';
 
         document.getElementById('ht-status-text').textContent = anyOn ? '脚本运行中' : '已暂停';
-
-
 
         // ── 最小化按钮图标与提示 ──
 
@@ -3723,23 +3230,17 @@
 
         minBtn.title       = state.minimized ? '展开面板' : '最小化面板';
 
-
-
         // ── 可折叠区域的 CSS class 控制展开/收起动画 ──
 
         const coll = document.getElementById('ht-collapsible');
 
         state.minimized ? coll.classList.add('minimized') : coll.classList.remove('minimized');
 
-
-
         // 🆕 v7.1：同步刷新翻译状态总览
 
         scheduleStatsRefresh();
 
     }
-
-
 
     /**
 
@@ -3770,8 +3271,6 @@
         const panel = document.createElement('div');
 
         panel.id = 'ht-panel';
-
-
 
         // 一次性写入面板的完整 HTML 结构
 
@@ -3827,8 +3326,6 @@
 
                     '<div id="ht-body">' +
 
-
-
                         // ── 翻译开关行 ──
 
                         '<div class="ht-row">' +
@@ -3856,8 +3353,6 @@
                             '</label>' +
 
                         '</div>' +
-
-
 
                         // ── 净化开关行 ──
 
@@ -3887,8 +3382,6 @@
 
                         '</div>' +
 
-
-
                         // ── 🆕 v7.1 翻译状态标记开关行 ──
 
                         '<div class="ht-row">' +
@@ -3916,8 +3409,6 @@
                             '</label>' +
 
                         '</div>' +
-
-
 
                         // ── 🆕 v7.1 翻译状态总览：已完成 / 进行中 / 失败 / 拒译 ──
 
@@ -3953,8 +3444,6 @@
 
                                 '<button id="ht-retry-btn" type="button" disabled>重试失败项</button>' +
 
-
-
                             '</div>' +
 
                             '<div id="ht-st-legend">' +
@@ -3972,8 +3461,6 @@
                             '</div>' +
 
                         '</div>' +
-
-
 
                     '</div>' +
 
@@ -3995,19 +3482,13 @@
 
             '</div>';
 
-
-
         document.body.appendChild(panel);
-
-
 
         // 将 checkbox 的勾选状态与 state 同步（用户刷新页面后保持上次设置）
 
         document.getElementById('ht-translate').checked = state.translationEnabled;
 
         document.getElementById('ht-hide').checked      = state.hideElementsEnabled;
-
-
 
         // ── 翻译开关：切换时更新 state → 保存 → 刷新 UI → 重新翻译 ──
 
@@ -4018,8 +3499,6 @@
             saveSettings();
 
             syncUI();
-
-            
 
             // 🚀 核心修复：同步更新重构后的播放列表卡片
 
@@ -4047,15 +3526,11 @@
 
             });
 
-            
-
             // 执行全局翻译/还原（处理页面上其他元素）
 
             translatePage();
 
         });
-
-
 
         // ── 净化开关：切换时更新 state → 保存 → 刷新 UI → 重新应用隐藏样式 ──
 
@@ -4070,8 +3545,6 @@
             applyHideElements();
 
         });
-
-
 
         // ── 🆕 v7.1 状态标记开关：只控制视觉装饰，不影响翻译本身 ──
 
@@ -4093,8 +3566,6 @@
 
         });
 
-
-
         // ── 🆕 v7.1 图例展开/收起（展开状态记忆在 localStorage）──
 
         document.getElementById('ht-st-legend-btn').addEventListener('click', e => {
@@ -4111,8 +3582,6 @@
 
         });
 
-
-
         // ── 🆕 v7.1 一键重试所有失败项（无失败项时按钮变灰不可点）──
 
         document.getElementById('ht-retry-btn').addEventListener('click', e => {
@@ -4125,15 +3594,7 @@
 
         });
 
-
-
         // ── 🆕 v7.4 手动打开人机验证窗口（不受冷却期限制）──
-
-
-
-
-
-
 
         // ── 最小化按钮：阻止事件冒泡防止触发拖动，然后切换最小化状态 ──
 
@@ -4149,8 +3610,6 @@
 
         });
 
-
-
         // ── Logo 点击进入版权页（记住最小化状态），返回时恢复原始状态 ──
 
         const aboutPage   = document.getElementById('ht-about');
@@ -4165,21 +3624,15 @@
 
         const minBtn      = document.getElementById('ht-minimize-btn');
 
-
-
         // 🚀 记录进入版权页前面板的原始最小化状态
 
         let wasMinimizedBeforeAbout = false;
-
-
 
         function showAbout() {
 
             // 记住当前是否处于最小化状态
 
             wasMinimizedBeforeAbout = state.minimized;
-
-
 
             // 如果面板处于最小化状态，先强制展开以显示版权页
 
@@ -4197,8 +3650,6 @@
 
             }
 
-
-
             headerBar.style.display = 'none';
 
             bodyPage.style.display  = 'none';
@@ -4209,8 +3660,6 @@
 
         }
 
-
-
         function showSettings() {
 
             aboutPage.classList.remove('visible');
@@ -4220,8 +3669,6 @@
             bodyPage.style.display  = '';
 
             footerBar.style.display = '';
-
-
 
             // 🚀 核心修复：如果进入版权页前面板是最小化的，返回时恢复最小化状态
 
@@ -4243,8 +3690,6 @@
 
         }
 
-
-
         document.getElementById('ht-logo').addEventListener('click', e => {
 
             e.stopPropagation();
@@ -4255,23 +3700,15 @@
 
         document.getElementById('ht-about-back').addEventListener('click', showSettings);
 
-
-
         // 根据当前 state 同步一次初始 UI
 
         syncUI();
-
-
 
         // 为面板绑定拖动功能
 
         makeDraggable(panel);
 
     }
-
-
-
-
 
     // ════════════════════════════════════════════════════════════════════════
 
@@ -4282,8 +3719,6 @@
     //      防止面板被拖出可视区域之外。
 
     // ════════════════════════════════════════════════════════════════════════
-
-
 
     /**
 
@@ -4314,8 +3749,6 @@
         };
 
     }
-
-
 
     /**
 
@@ -4349,15 +3782,11 @@
 
         let isDragging  = false;
 
-
-
         header.addEventListener('mousedown', e => {
 
             // 最小化按钮上按下时不触发拖动
 
             if (e.target.id === 'ht-minimize-btn') return;
-
-
 
             isDragging  = true;
 
@@ -4367,21 +3796,15 @@
 
             startLeft   = panel.offsetLeft;
 
-
-
             // panel.style.bottom 可能为空字符串（初次加载），此时用 state 中的值兜底
 
             const parsedBottom = parseInt(panel.style.bottom, 10);
 
             startBottom = isNaN(parsedBottom) ? state.panelPosition.bottom : parsedBottom;
 
-
-
             // 阻止文字选中等默认行为
 
             e.preventDefault();
-
-
 
             // ── 鼠标移动：实时更新面板位置 ──
 
@@ -4389,13 +3812,9 @@
 
                 if (!isDragging) return;
 
-
-
                 const dx = ev.clientX - startMouseX;
 
                 const dy = ev.clientY - startMouseY;
-
-
 
                 // Y 轴：鼠标向下移动（dy > 0）→ bottom 应减小（面板往下走）
 
@@ -4411,8 +3830,6 @@
 
                 );
 
-
-
                 panel.style.left   = left   + 'px';
 
                 panel.style.bottom = bottom + 'px';
@@ -4421,8 +3838,6 @@
 
             }
 
-
-
             // ── 鼠标抬起：结束拖动，保存最终坐标 ──
 
             function up() {
@@ -4430,8 +3845,6 @@
                 if (!isDragging) return;
 
                 isDragging = false;
-
-
 
                 const parsedB = parseInt(panel.style.bottom, 10);
 
@@ -4445,8 +3858,6 @@
 
                 saveSettings();
 
-
-
                 // 及时清理事件监听，避免内存泄漏
 
                 document.removeEventListener('mousemove', move);
@@ -4455,15 +3866,11 @@
 
             }
 
-
-
             document.addEventListener('mousemove', move);
 
             document.addEventListener('mouseup',   up);
 
         });
-
-
 
         // ── 窗口 resize：重新钳位，防止面板飞出屏幕 ──
 
@@ -4481,15 +3888,11 @@
 
             );
 
-
-
             panel.style.left   = left   + 'px';
 
             panel.style.bottom = bottom + 'px';
 
             panel.style.top    = 'auto';
-
-
 
             state.panelPosition = { left, bottom };
 
@@ -4498,10 +3901,6 @@
         });
 
     }
-
-
-
-
 
     // ════════════════════════════════════════════════════════════════════════
 
@@ -4512,8 +3911,6 @@
     //      采用“即时处理 + 防抖批处理”的双轨策略，兼顾响应速度与页面性能。
 
     // ════════════════════════════════════════════════════════════════════════
-
-
 
     /**
 
@@ -4531,8 +3928,6 @@
 
         if (!state.translationEnabled) return;
 
-
-
         const run = () => walk(node);
 
         if ('requestIdleCallback' in window) requestIdleCallback(run);
@@ -4541,13 +3936,9 @@
 
     }
 
-
-
     // 防抖定时器：用于合并短时间内密集的 DOM 变化（如 SPA 切换时的连续渲染）
 
     let msTimer = null;
-
-
 
     // 创建观察器实例，回调在每批 DOM 变化后触发
 
@@ -4571,11 +3962,7 @@
 
         }
 
-        
-
         if (!hasNewNodes) return;
-
-
 
         // 2. 即时轨道：对新增节点执行本地词库翻译（利用空闲回调优化性能）
 
@@ -4584,8 +3971,6 @@
             mutations.forEach(m => m.addedNodes.forEach(processNode));
 
         }
-
-
 
         // 3. 防抖轨道：等待 800ms DOM 稳定后，统一执行重量级/异步模块
 
@@ -4599,19 +3984,13 @@
 
             translateTitlesAsync();
 
-            
-
             // 🚀 列表排序面板注入 (应对 SPA 切换分类或播放列表大厅)
 
             injectSortDropdown();
 
-            
-
             // 🚀 播放器音量控制接管 (应对 SPA 切换视频导致 Plyr 实例重建)
 
             initVolumeEnhancer(); 
-
-            
 
             // 🚀 播放列表物理重构 (应对 SPA 切换视频后列表 DOM 刷新)
 
@@ -4621,13 +4000,9 @@
 
             document.querySelectorAll('.playlist-widget').forEach(rebuildPlaylistWidget);
 
-            
-
         }, 800);
 
     });
-
-
 
     // ════════════════════════════════════════════════════════════════════════
 
@@ -4646,8 +4021,6 @@
         const errorNode = document.querySelector('.notification.error');
 
         const errorText = errorNode?.textContent?.toLowerCase() || '';
-
-
 
         // ── 引擎 A：1秒频率限制 (Rate Limit) ──────────────────────────────
 
@@ -4675,8 +4048,6 @@
 
         }
 
-
-
         // ── 引擎 B：搜索过期 (Search expired) 自动恢复模块 ─────────────────
 
         // 将错误特征词集中管理
@@ -4684,8 +4055,6 @@
         const ERROR_KEYWORDS = ['search expired', 'search error', 'please search again'];
 
         const isErrorPage = ERROR_KEYWORDS.some(keyword => errorText.includes(keyword));
-
-
 
         // 如果页面正常，清理之前的重试标记，防止误判 (保留原版有效的核心逻辑)
 
@@ -4701,11 +4070,7 @@
 
         }
 
-
-
         console.log('[HT-CN] 🔍 检测到搜索过期，准备自动恢复...');
-
-
 
         // 防无限刷新机制 (防止服务器彻底宕机导致的死循环)
 
@@ -4723,13 +4088,9 @@
 
         sessionStorage.setItem(retryKey, retries + 1);
 
-
-
         // 仅从 URL 提取搜索词 (Query)
 
         let query = '';
-
-        
 
         // 🚀 核心修复：兼容 /search/关键词/ 和 /search/分类/关键词/ 两种 URL 结构
 
@@ -4737,15 +4098,11 @@
 
         const urlMatch = window.location.pathname.match(/\/search\/(?:[^\/]+\/)?([^\/]+)/);
 
-        
-
         if (urlMatch && urlMatch[1]) {
 
             query = decodeURIComponent(urlMatch[1]);
 
         }
-
-
 
         if (!query) {
 
@@ -4755,11 +4112,7 @@
 
         }
 
-
-
         console.log(`[HT-CN] 🚀 提取到搜索词: "${query}"，正在静默预热 Session...`);
-
-
 
         // 视觉反馈
 
@@ -4771,8 +4124,6 @@
 
         }
 
-
-
         // 使用 Fetch 静默 POST 到 searchgate.php 预热 Session
 
         const formData = new URLSearchParams();
@@ -4780,8 +4131,6 @@
         formData.append('q', query);
 
         formData.append('type', ''); 
-
-
 
         fetch('/searchgate.php', {
 
@@ -4812,8 +4161,6 @@
             console.error('[HT-CN] ❌ Fetch 预热失败:', err);
 
         });
-
-
 
         // ── 辅助防线：视觉冷却 (降低触发引擎 A 的概率) ─────────────────────
 
@@ -4857,8 +4204,6 @@
 
     })();
 
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 11 列表实时排序 (双引擎：播放列表大厅 & 播放列表内视频列表)
@@ -4869,8 +4214,6 @@
 
     // ════════════════════════════════════════════════════════════════════════
 
-
-
     function getPageType() {
 
         if (document.querySelector('.item-col.playlist-item')) return 'playlist-list';
@@ -4880,8 +4223,6 @@
         return null;
 
     }
-
-
 
     function getListContainer() {
 
@@ -4896,8 +4237,6 @@
         return null;
 
     }
-
-
 
     function parseCount(text) {
 
@@ -4917,8 +4256,6 @@
 
     }
 
-
-
     // 🚀 新增：时长解析器 (兼容 MM:SS 与 HH:MM:SS)
 
     function parseDuration(text) {
@@ -4934,8 +4271,6 @@
         return 0;
 
     }
-
-
 
     // --- 播放列表大厅 数据提取 ---
 
@@ -5001,8 +4336,6 @@
 
     }
 
-
-
     // --- 视频列表 数据提取 ---
 
     function getDuration(item) {
@@ -5037,23 +4370,17 @@
 
     }
 
-
-
     function sortList(type, pageType) {
 
         const container = getListContainer();
 
         if (!container) return;
 
-
-
         const selector = pageType === 'playlist-list' ? '.item-col.playlist-item' : '.item-col.col';
 
         const items = Array.from(container.querySelectorAll(selector));
 
         if (items.length === 0) return;
-
-
 
         // 🛡️ 首次排序时，打上原始索引烙印
 
@@ -5066,8 +4393,6 @@
             }
 
         });
-
-
 
         items.sort((a, b) => {
 
@@ -5111,8 +4436,6 @@
 
         });
 
-
-
         // 🚀 使用 DocumentFragment 批量重排，避免引发多次重绘 (Reflow)
 
         const fragment = document.createDocumentFragment();
@@ -5123,21 +4446,15 @@
 
     }
 
-
-
     function injectSortDropdown() {
 
         const container = getListContainer();
 
         if (!container || document.querySelector('.ht-sort-wrapper')) return;
 
-
-
         const pageType = getPageType();
 
         if (!pageType) return;
-
-
 
         // 🔄 调换「最新」和「全部时间」的位置，实现: 全部时间 → 最新
 
@@ -5153,29 +4470,21 @@
 
         }
 
-
-
         // 🎯 重新找到当前的第一个 filter-sort 容器（由于调换，此时包含的是“全部时间”）
 
         const firstFilterSort = document.querySelector('.box-container header.row .filter-sort');
 
         if (!firstFilterSort) return;
 
-
-
         const wrapper = document.createElement('div');
 
         wrapper.className = 'ht-sort-wrapper';
-
-        
 
         let menuHTML = '';
 
         let defaultLabel = '';
 
         let defaultSort = '';
-
-
 
         // 🧠 动态生成菜单：根据页面类型渲染不同的选项
 
@@ -5221,8 +4530,6 @@
 
         }
 
-
-
         wrapper.innerHTML = `
 
             <button class="ht-sort-btn">
@@ -5241,15 +4548,11 @@
 
         `;
 
-        
-
         // 🎯 插入到第一个 filter-sort 的最前面（左侧）
 
         // 这样最终顺序会变成：排序按钮 → 全部时间 → 最新
 
         firstFilterSort.insertBefore(wrapper, firstFilterSort.firstChild);
-
-
 
         const btn = wrapper.querySelector('.ht-sort-btn');
 
@@ -5259,8 +4562,6 @@
 
         const items = menu.querySelectorAll('li');
 
-
-
         btn.addEventListener('click', (e) => {
 
             e.stopPropagation();
@@ -5269,11 +4570,7 @@
 
         });
 
-
-
         document.addEventListener('click', () => menu.classList.remove('show'));
-
-
 
         items.forEach(item => {
 
@@ -5297,15 +4594,11 @@
 
         });
 
-
-
         // 🚀 核心：注入完成后，自动执行一次默认排序
 
         sortList(defaultSort, pageType);
 
     }
-
-
 
     // ════════════════════════════════════════════════════════════════════════
 
@@ -5317,11 +4610,7 @@
 
     // ════════════════════════════════════════════════════════════════════════
 
-
-
     const LOGIN_RETURN_KEY = 'ht_login_return_url';
-
-
 
     /**
 
@@ -5338,8 +4627,6 @@
             const target = e.target.closest('a, button, input[type="submit"]');
 
             if (!target) return;
-
-
 
             // 🎯 精准匹配 Hypnotube 的登录触发元素
 
@@ -5363,13 +4650,9 @@
 
                 text === 'log in';
 
-
-
             if (isLoginTrigger) {
 
                 const currentPath = window.location.pathname;
-
-                
 
                 // 🛡️ 防守：如果当前已经在登录页或个人主页，就不记录，防止死循环
 
@@ -5387,8 +4670,6 @@
 
     }
 
-
-
     /**
 
      * 在 /my-profile 页面检查车票并执行折返
@@ -5401,11 +4682,7 @@
 
         if (!window.location.pathname.includes('/my-profile')) return;
 
-
-
         const returnURL = sessionStorage.getItem(LOGIN_RETURN_KEY);
-
-
 
         if (returnURL) {
 
@@ -5413,21 +4690,15 @@
 
             sessionStorage.removeItem(LOGIN_RETURN_KEY);
 
-
-
             // 🛡️ 终极防守：确保返程 URL 不是 /my-profile 本身
 
             if (!returnURL.includes('/my-profile')) {
 
                 console.log('[HT-CN] 🚀 登录成功！正在为您返回原页面:', returnURL);
 
-                
-
                 // 可选：给用户一个极短的视觉提示（防止用户以为页面卡了）
 
                 document.title = '登录成功，正在返回原页面...';
-
-                
 
                 // 延迟 400ms 跳转，确保网站的登录 Session 已经彻底写入 Cookie
 
@@ -5443,8 +4714,6 @@
 
     }
 
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 14 播放器音量精细控制 (1%步进 & 滚轮调节 & OSD提示)
@@ -5455,15 +4724,11 @@
 
     // ════════════════════════════════════════════════════════════════════════
 
-
-
     function initVolumeEnhancer() {
 
         const plyrEl = document.querySelector('.plyr');
 
         if (!plyrEl) return;
-
-
 
         // 获取 Plyr 实例 (通过全局变量或 DOM 查找)
 
@@ -5483,8 +4748,6 @@
 
         }
 
-
-
         // 1. 修改当前播放器滑块的步长为 1% (0.01)
 
         const volumeSlider = plyrEl.querySelector('input[data-plyr="volume"]');
@@ -5496,8 +4759,6 @@
             volumeSlider.dispatchEvent(new Event('input', { bubbles: true }));
 
         }
-
-
 
         // 2. 注入 OSD (On-Screen Display) 提示框 (防止重复注入)
 
@@ -5547,15 +4808,11 @@
 
         }
 
-
-
         // 3. 全局滚轮监听 (使用 document 委托，防止 SPA 切换导致重复绑定)
 
         if (document.__ht_volume_wheel_bound) return;
 
         document.__ht_volume_wheel_bound = true;
-
-
 
         let osdTimer = null;
 
@@ -5567,8 +4824,6 @@
 
             let icon = '🔊', color = '#5BCEFA'; // 默认蓝色
 
-            
-
             // 根据音量动态切换图标和主题色
 
             if (percent === 0) { icon = '🔇'; color = '#F5A9B8'; } // 静音时切换为粉色
@@ -5577,15 +4832,11 @@
 
             else if (percent < 70) { icon = '🔉'; }
 
-            
-
             osdEl.innerHTML = `<span style="color:${color};font-size:16px;">${icon}</span> <span>音量: ${percent}%</span>`;
 
             osdEl.style.opacity = '1';
 
             osdEl.style.transform = 'translateY(0)';
-
-            
 
             clearTimeout(osdTimer);
 
@@ -5599,8 +4850,6 @@
 
         }
 
-
-
         // 🎯 核心逻辑：判断是否应该响应滚轮事件
 
         document.addEventListener('wheel', (e) => {
@@ -5609,15 +4858,11 @@
 
             if (!currentPlyr) return;
 
-
-
             const currentVideo = currentPlyr.querySelector('video');
 
             const currentSlider = currentPlyr.querySelector('input[data-plyr="volume"]');
 
             if (!currentVideo) return;
-
-
 
             // 🔍 检测全屏状态
 
@@ -5627,13 +4872,9 @@
 
                                 document.webkitFullscreenElement === currentPlyr;
 
-
-
             // 🔍 检测鼠标是否在控件栏上
 
             const isInControls = e.target.closest('.plyr__controls') !== null;
-
-
 
             // 📋 决策逻辑：
 
@@ -5643,11 +4884,7 @@
 
             const shouldRespond = isFullscreen || isInControls;
 
-            
-
             if (!shouldRespond) return;
-
-
 
             e.preventDefault(); // 阻止页面默认滚动
 
@@ -5655,21 +4892,15 @@
 
             let newVol = currentVideo.volume;
 
-            
-
             if (e.deltaY < 0) newVol = Math.min(1, newVol + step);
 
             else if (e.deltaY > 0) newVol = Math.max(0, newVol - step);
 
             else return;
 
-
-
             // 应用音量到 HTML5 Video
 
             currentVideo.volume = newVol;
-
-            
 
             // 同步更新 Plyr 的滑块 UI
 
@@ -5680,8 +4911,6 @@
                 currentSlider.dispatchEvent(new Event('input', { bubbles: true }));
 
             }
-
-
 
             // 🛡️ 智能静音同步：降到 0 自动静音，从 0 恢复自动取消静音
 
@@ -5705,15 +4934,11 @@
 
             }
 
-
-
             // 触发 OSD 显示
 
             showVolumeOSD(newVol);
 
         }, { passive: false }); // 必须声明 passive: false 才能 preventDefault
-
-
 
         // 4. 监听鼠标拖动滑块，同步触发 OSD (增强体验)
 
@@ -5731,8 +4956,6 @@
 
     }
 
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 15 播放列表物理重构 (彻底抛弃 Owl Carousel)
@@ -5747,19 +4970,13 @@
 
         if (widget.classList.contains('ht-rebuilt')) return;
 
-        
-
         const originalItems = widget.querySelector('.pl-items');
 
         if (!originalItems) return;
 
-        
-
         // 标记已处理，防止 MutationObserver 重复执行
 
         widget.classList.add('ht-rebuilt');
-
-
 
         // 1. 构建我们自己的 DOM 结构
 
@@ -5767,23 +4984,17 @@
 
         customContainer.className = 'ht-custom-pl-items';
 
-
-
         const prevBtn = document.createElement('button');
 
         prevBtn.className = 'ht-pl-btn ht-pl-prev';
 
         prevBtn.innerHTML = '<i class="icon i-angle-left"></i>';
 
-        
-
         const nextBtn = document.createElement('button');
 
         nextBtn.className = 'ht-pl-btn ht-pl-next';
 
         nextBtn.innerHTML = '<i class="icon i-angle-right"></i>';
-
-
 
         const trackWrapper = document.createElement('div');
 
@@ -5793,13 +5004,9 @@
 
         track.className = 'ht-pl-track';
 
-
-
         let activeCardEl = null;
 
         const isTranslating = state.translationEnabled;
-
-
 
         // 2. 遍历原生节点，提取数据并直接生成自定义卡片 (去除了冗余的 cards 数组)
 
@@ -5810,8 +5017,6 @@
             const link = item.querySelector('a.item');
 
             if (!link) return;
-
-            
 
             const href = link.getAttribute('href');
 
@@ -5825,8 +5030,6 @@
 
             const isActive = link.classList.contains('active');
 
-
-
             // 🚀 核心修复：深度提取标题，精准获取英文原文
 
             const titleEl = link.querySelector('.title');
@@ -5834,8 +5037,6 @@
             let titleText = '';
 
             let origTitle = '';
-
-            
 
             if (titleEl) {
 
@@ -5857,8 +5058,6 @@
 
                     titleText = titleEl.textContent.trim();
 
-                    
-
                     // 3. 尝试从文本节点的 __originalText 获取原文 (本地词库翻译的备份)
 
                     if (!origTitle && titleEl.childNodes.length > 0) {
@@ -5873,8 +5072,6 @@
 
                     }
 
-                    
-
                     // 4. 兜底：如果实在拿不到原文，就记录当前文本（防止空白）
 
                     if (!origTitle) origTitle = titleText;
@@ -5883,15 +5080,11 @@
 
             }
 
-
-
             const a = document.createElement('a');
 
             a.href = href;
 
             a.className = 'ht-pl-card' + (isActive ? ' active' : '');
-
-            
 
             // 🆕 v7.1：只有真正译出中文才给渐变；未译出的用状态标记（排队/翻译中/失败）表达
 
@@ -5900,8 +5093,6 @@
             const reallyTranslated = isTranslating && /[\u4e00-\u9fa5]/.test(titleText);
 
             const titleClass = 'title' + (reallyTranslated ? ' ht-translated' : '');
-
-
 
             // 🛡️ 安全渲染：先构建骨架，再填充文本，防止标题中的特殊字符（如 <, >, &）破坏 HTML 结构
 
@@ -5919,15 +5110,11 @@
 
             `;
 
-            
-
             // 使用 textContent 安全赋值标题文本
 
             const titleDiv = a.querySelector('.title');
 
             titleDiv.textContent = displayTitle;
-
-
 
             // 🆕 v7.1：未译出的卡片先继承原生标题的当前状态（无状态则视为排队中）
 
@@ -5941,15 +5128,11 @@
 
             }
 
-
-
             track.appendChild(a);
 
             if (isActive) activeCardEl = a;
 
         });
-
-
 
         trackWrapper.appendChild(track);
 
@@ -5959,13 +5142,9 @@
 
         customContainer.appendChild(nextBtn);
 
-
-
         // 3. 挂载到页面上 (紧跟在原生 .pl-items 之后)
 
         originalItems.parentNode.insertBefore(customContainer, originalItems.nextSibling);
-
-
 
         // 4. 绑定左右箭头事件 (纯物理滚动，绝不触发网站 Bug)
 
@@ -5987,8 +5166,6 @@
 
         });
 
-
-
         // 5. 完美联动原生的“收起/展开”状态 (MutationObserver 监听法)
 
         const syncObserver = new MutationObserver(() => {
@@ -5999,8 +5176,6 @@
 
         });
 
-        
-
         syncObserver.observe(originalItems, { 
 
             attributes: true, 
@@ -6009,15 +5184,11 @@
 
         });
 
-
-
         // 🚀 初始状态同步
 
         const initialDisplay = originalItems.style.display;
 
         customContainer.style.display = (initialDisplay === 'none') ? 'none' : 'flex';
-
-
 
         // 6. 🚀 核心：自动聚焦到当前播放的视频 (居中显示)
 
@@ -6030,8 +5201,6 @@
                 const cardRect = activeCardEl.getBoundingClientRect();
 
                 const scrollOffset = (cardRect.left + cardRect.width / 2) - (wrapperRect.left + wrapperRect.width / 2);
-
-                
 
                 trackWrapper.scrollTo({
 
@@ -6047,8 +5216,6 @@
 
     }
 
-
-
     // ════════════════════════════════════════════════════════════════════════
 
     // § 16  启动入口
@@ -6058,8 +5225,6 @@
     //       根据 document.readyState 决定立即执行还是等待 DOMContentLoaded。
 
     // ════════════════════════════════════════════════════════════════════════
-
-
 
     /**
 
@@ -6085,49 +5250,33 @@
 
         }
 
-        
-
         // 1. 创建并挂载控制面板
 
         createPanel();
-
-
 
         // 2. 处理登录后的智能折返 (必须在翻译之前执行，以免翻译了标题又跳走)
 
         handlePostLoginRedirect();
 
-
-
         // 3. 对当前页面做一次全量翻译 (先翻译原生 DOM)
 
         translatePage();
-
-
 
         // 4. 注入广告隐藏样式
 
         applyHideElements();
 
-
-
         // 5. 挂载播放列表排序面板
 
         injectSortDropdown();
-
-
 
         // 6. 初始化播放器音量精细控制
 
         initVolumeEnhancer();
 
-
-
         // 7. 最后重构播放列表 (此时原生 DOM 已被翻译，能提取到准确的译文)
 
         document.querySelectorAll('.playlist-widget').forEach(rebuildPlaylistWidget);
-
-
 
         // 8. 开始监听后续动态加载的节点
 
@@ -6145,26 +5294,18 @@
 
         });
 
-
-
         console.log('Hypnotube 简体中文化 2026.12.01-version8.0 已启动');
 
     }
 
-
-
     // 🚀 尽早绑定登录监听器，确保不会漏掉任何弹窗登录的点击
 
     listenForLoginTrigger();
-
-
 
     // 若 DOM 尚未解析完毕，等到 DOMContentLoaded 后再执行；否则立即执行。
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
 
     else init();
-
-
 
 })();
