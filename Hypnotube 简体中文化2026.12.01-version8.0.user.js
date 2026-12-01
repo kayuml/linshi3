@@ -1577,6 +1577,7 @@
         '.ht-pl-card .title.ht-st-failed{outline-offset:1px;}' +
         // ── v7.6 状态总览（#ht-panel 提权，压过站点默认样式）──
         '#ht-panel #ht-collapsible{max-height:760px;}' +
+        '#ht-panel #ht-collapsible.minimized{max-height:0;opacity:0;}' +
         '#ht-panel #ht-st-box{position:relative;margin-top:10px;padding:11px 11px 12px;border-radius:14px;overflow:hidden;background:radial-gradient(120% 90% at 8% -10%,rgba(91,206,250,0.20),transparent 60%),radial-gradient(110% 90% at 100% 0%,rgba(245,169,184,0.18),transparent 62%),linear-gradient(168deg,#0C1533 0%,#080E24 62%,#0A1130 100%);border:1px solid rgba(150,196,255,0.16);box-shadow:0 10px 26px rgba(3,6,20,0.55),inset 0 1px 0 rgba(255,255,255,0.10),inset 0 -14px 26px rgba(91,206,250,0.05);}' +
         '#ht-panel #ht-st-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;}' +
         '#ht-panel #ht-st-head .ht-st-h{font-size:11px;font-weight:800;letter-spacing:0.06em;background:linear-gradient(90deg,#5BCEFA,#FFFFFF 55%,#F5A9B8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}' +
