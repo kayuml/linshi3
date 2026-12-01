@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Hypnotube 简体中文化
 // @namespace    https://admin.com
-// @version      2026.12.01-version8.0.5
+// @version      2026.12.01-version8.0.6
 // @description  Hypnotube 全页面汉化(本地词库+谷歌机翻)、广告净化、视频首屏居中与UI美化、视频展示页提供更多种实时排序方式、登录后自动返回原页面、一键自动登录、音量1%精细控制(滚轮+OSD提示)、播放列表物理重构(自动聚焦当前视频)、翻译状态可视化(排队/翻译中/失败/拒译分级标记+一键重试)、跨标签页风控锁、品牌误译兜底修复
 // @author       admin
 // @match        *://*.hypnotube.com/*
@@ -1709,7 +1709,7 @@
                     '<div id="ht-logo">' + LOGO_SVG + '</div>' +
                     '<div id="ht-title-wrap">' +
                         '<div id="ht-title">Hypnotube 简体中文化</div>' +
-                        '<div id="ht-subtitle">2026.12.01-version8.0.5</div>' +
+                        '<div id="ht-subtitle">2026.12.01-version8.0.6</div>' +
                     '</div>' +
                     '<div id="ht-minimize-btn" title="最小化面板">▼</div>' +
                     '<div id="ht-grip">' +
@@ -1721,7 +1721,7 @@
                     '<div id="ht-about">' +
                         '<div id="ht-about-logo">' + LOGO_SVG + '</div>' +
                         '<div id="ht-about-name">Hypnotube 简体中文化</div>' +
-                        '<div id="ht-about-ver">2026.12.01-version8.0.5</div>' +
+                        '<div id="ht-about-ver">2026.12.01-version8.0.6</div>' +
                         '<div id="ht-about-divider"></div>' +
                         '<div id="ht-about-author">作者：admin</div>' +
                         '<a id="ht-about-link" href="https://admin.com" target="_blank" rel="noopener">访问我的博客</a>' +
@@ -1871,19 +1871,57 @@
             if (e.currentTarget.disabled) return;
             retryFailedNow();
         });
+        // ── 🆕 v8.1 提取核心自动登录逻辑供全局调用 ──
+        window.__ht_executeAutoLogin = () => {
+            let attempts = 0;
+            const MAX_ATTEMPTS = 25; // 最多尝试 25 次 (约 5 秒)
+            
+            const tryAutoLogin = () => {
+                attempts++;
+                const pwdInput = document.querySelector('input[type="password"]');
+                const allBtns = document.querySelectorAll('input[type="submit"], button, input[type="button"]');
+                const targetBtn = Array.from(allBtns).find(btn => /login|登录|log in/i.test((btn.value || btn.textContent || '').trim()));
+                
+                if (!targetBtn) {
+                    if (attempts < MAX_ATTEMPTS) setTimeout(tryAutoLogin, 200);
+                    return;
+                }
+
+                // 检查密码框是否已填充
+                if (pwdInput && pwdInput.value.trim() === '') {
+                    // 触发 focus 以尝试唤醒浏览器的密码管理器
+                    if (!pwdInput.__ht_triggered) {
+                        pwdInput.focus();
+                        setTimeout(() => pwdInput.blur(), 50);
+                        pwdInput.__ht_triggered = true;
+                    }
+                    
+                    if (attempts < MAX_ATTEMPTS) {
+                        setTimeout(tryAutoLogin, 200);
+                        return;
+                    } else {
+                        // 超时，未检测到密码，停止自动提交防止报错
+                        console.warn('[HT-CN] 未检测到浏览器自动填充的密码，请手动输入后登录');
+                        return;
+                    }
+                }
+
+                // 密码已填充，点击登录按钮
+                targetBtn.click();
+            };
+
+            tryAutoLogin();
+        };
+
         // ── 🆕 v8.1 一键登录按钮事件 ──
         document.getElementById('ht-login-btn').addEventListener('click', async (e) => {
             e.stopPropagation();
             if (e.currentTarget.disabled) return;
             
-            // 如果已经在登录页，直接尝试点击登录按钮
+            // 如果已经在登录页，直接尝试自动登录
             if (window.location.pathname.includes('/login')) {
-                const allBtns = document.querySelectorAll('input[type="submit"], button, input[type="button"]');
-                const targetBtn = Array.from(allBtns).find(btn => /login|登录|log in/i.test((btn.value || btn.textContent || '').trim()));
-                if (targetBtn) {
-                    setTimeout(() => targetBtn.click(), 100);
-                    return;
-                }
+                window.__ht_executeAutoLogin();
+                return;
             }
             
             // 否则标记自动登录并跳转
@@ -2755,22 +2793,11 @@
         // 🆕 v8.1 自动登录：如果从面板跳转过来，自动点击登录页的登录按钮
         if (sessionStorage.getItem('ht_auto_login') === '1' && window.location.pathname.includes('/login')) {
             sessionStorage.removeItem('ht_auto_login');
-            const tryClickLoginBtn = () => {
-                const allBtns = document.querySelectorAll('input[type="submit"], button, input[type="button"]');
-                const targetBtn = Array.from(allBtns).find(btn => /login|登录|log in/i.test((btn.value || btn.textContent || '').trim()));
-                if (targetBtn) {
-                    setTimeout(() => targetBtn.click(), 500);
-                    return true;
+            setTimeout(() => {
+                if (typeof window.__ht_executeAutoLogin === 'function') {
+                    window.__ht_executeAutoLogin();
                 }
-                return false;
-            };
-            
-            if (!tryClickLoginBtn()) {
-                const obs = new MutationObserver((m, o) => {
-                    if (tryClickLoginBtn()) o.disconnect();
-                });
-                obs.observe(document.body, { childList: true, subtree: true });
-            }
+            }, 500); // 延迟 500ms 等待 createPanel 和 DOM 稳定
         }
         // 2. 处理登录后的智能折返 (必须在翻译之前执行，以免翻译了标题又跳走)
         handlePostLoginRedirect();
@@ -2792,7 +2819,7 @@
             characterData: true, 
             characterDataOldValue: true 
         });
-        console.log('Hypnotube 简体中文化 2026.12.01-version8.0.5 已启动');
+        console.log('Hypnotube 简体中文化 2026.12.01-version8.0.6 已启动');
     }
     // 🚀 尽早绑定登录监听器，确保不会漏掉任何弹窗登录的点击
     listenForLoginTrigger();
