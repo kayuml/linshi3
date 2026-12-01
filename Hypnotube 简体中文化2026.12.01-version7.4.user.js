@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Hypnotube 简体中文化
 // @namespace    https://admin.com
-// @version      2026.08.28-version7.0
-// @description  Hypnotube 全页面汉化(本地词库+谷歌机翻)、广告净化、视频首屏居中与UI美化、视频展示页提供更多种实时排序方式、登录后自动返回原页面、音量1%精细控制(滚轮+OSD提示)、播放列表物理重构(自动聚焦当前视频)
+// @version      2026.12.01-version7.4
+// @description  Hypnotube 全页面汉化(本地词库+谷歌机翻)、广告净化、视频首屏居中与UI美化、视频展示页提供更多种实时排序方式、登录后自动返回原页面、音量1%精细控制(滚轮+OSD提示)、播放列表物理重构(自动聚焦当前视频)、翻译状态可视化(排队/翻译中/失败/拒译分级标记+一键重试)、跨标签页风控锁、品牌误译兜底修复
 // @author       admin
 // @match        *://*.hypnotube.com/*
 // @match        *://hypnotube.com/*
@@ -42,7 +42,7 @@
      * @returns {boolean}        true 表示位置合法，false 表示需要重置
      */
     function isPositionValid(pos) {
-        const PANEL_W = 248, PANEL_H = 220, margin = 20;
+        const PANEL_W = 300, PANEL_H = 330, margin = 20;
 
         // pos 本身必须是带数字属性的对象
         if (!pos || typeof pos.left !== 'number' || typeof pos.bottom !== 'number') return false;
@@ -91,6 +91,8 @@
         {
             translationEnabled:  true,                      // 页面汉化开关
             hideElementsEnabled: true,                      // 净化页面开关
+            statusMarksEnabled:  true,                      // 🆕 翻译状态标记开关（排队/翻译中/失败/拒译的可视化装饰）
+            statusLegendOpen:    false,                     // 🆕 面板内「图例」是否展开
             minimized:           false,                     // 面板是否最小化
             panelPosition:       { ...DEFAULT_POSITION }    // 面板坐标（展开运算符避免引用共享）
         },
@@ -397,7 +399,93 @@
     // ════════════════════════════════════════════════════════════════════════
     
     const MS_CACHE_KEY = 'ht_translate_cache'; // 缓存键改名，与旧版隔离
-    const CACHE_VERSION = 'v7_leftover_engine';
+    const CACHE_VERSION = 'v7_4_single_retry';
+
+    // 🆕 v7.1：记录最近一次请求失败的原因与风控时间，供 § 4.2 状态标记显示具体失败类型
+    let LAST_FAIL_REASON = '';
+    let lastBlockedAt = 0;
+
+
+    // 🆕 v7.4：风控弹窗调度（关闭 ≠ 验证完成；仍被风控就再弹）
+    const CAPTCHA_LOCK_KEY = 'ht_captcha_lock';
+    const CAPTCHA_DONE_KEY = 'ht_captcha_done';
+    const CAPTCHA_LOCK_TTL = 45000;
+    const CAPTCHA_MAX_HOLD = 120000;
+    const CAPTCHA_MIN_GAP  = 2000;
+    const TAB_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    let lastCaptchaOpenAt = 0, captchaTimer = null;
+    function readJsonLS(k){ try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch(e){ return null; } }
+    function writeLS(k,v) { try { localStorage.setItem(k,v); } catch(e){} }
+    function dropLS(k)    { try { localStorage.removeItem(k); } catch(e){} }
+    function captchaLockActive() {
+        const l = readJsonLS(CAPTCHA_LOCK_KEY);
+        if (!l || !l.at) return false;
+        if (Date.now() - l.at > CAPTCHA_LOCK_TTL) { dropLS(CAPTCHA_LOCK_KEY); return false; }
+        return true;
+    }
+    function captchaCooldownActive() { return false; }
+    function releaseCaptchaLock() {
+        const c = readJsonLS(CAPTCHA_LOCK_KEY);
+        if (!c || c.tab === TAB_ID) dropLS(CAPTCHA_LOCK_KEY);
+    }
+    window.addEventListener('storage', e => {
+        if (e.key !== CAPTCHA_DONE_KEY) return;
+        setTimeout(() => { if (state.translationEnabled) translateTitlesAsync(); }, 1200);
+    });
+    window.addEventListener('pagehide', releaseCaptchaLock);
+    function openCaptchaOnce(url, force) {
+        if (window.__ht_captcha_window && !window.__ht_captcha_window.closed) {
+            try { window.__ht_captcha_window.focus(); } catch(e){}
+            return;
+        }
+        if (!force) {
+            if (Date.now() - lastCaptchaOpenAt < CAPTCHA_MIN_GAP) return;
+            if (captchaLockActive()) { console.log('[HT-CN] ⏳ 其它标签页正在验证，本页不重复弹窗'); return; }
+        }
+        writeLS(CAPTCHA_LOCK_KEY, JSON.stringify({ at: Date.now(), tab: TAB_ID }));
+        const check = readJsonLS(CAPTCHA_LOCK_KEY);
+        if (!force && (!check || check.tab !== TAB_ID)) return;
+        const win = window.open(url, '_blank', 'width=450,height=600,scrollbars=yes');
+        lastCaptchaOpenAt = Date.now();
+        if (!win) { releaseCaptchaLock(); console.warn('[HT-CN] ⚠️ 弹窗被拦截，请允许本站弹窗'); return; }
+        window.__ht_captcha_window = win;
+        const startedAt = Date.now();
+        clearInterval(captchaTimer);
+        captchaTimer = setInterval(() => {
+            const c = readJsonLS(CAPTCHA_LOCK_KEY);
+            if (c && c.tab !== TAB_ID) { clearInterval(captchaTimer); window.__ht_captcha_window = null; return; }
+            if (win.closed || Date.now() - startedAt > CAPTCHA_MAX_HOLD) {
+                clearInterval(captchaTimer);
+                window.__ht_captcha_window = null;
+                releaseCaptchaLock();
+                writeLS(CAPTCHA_DONE_KEY, String(Date.now()));
+                setTimeout(() => { if (state.translationEnabled) translateTitlesAsync(); }, 800);
+                return;
+            }
+            writeLS(CAPTCHA_LOCK_KEY, JSON.stringify({ at: Date.now(), tab: TAB_ID }));
+        }, 1000);
+    }
+    const BRAND_BAD_RE   = /催眠\s*(?:管道|油管|管|电视|视频网|网站|tube|tv)/gi;
+    const BRAND_BAD_TEST = /催眠\s*(?:管道|油管|管|电视|视频网|网站|tube|tv)/i;
+    function guardBrands(originalText, translatedText) {
+        if (!translatedText) return translatedText;
+        let out = restoreBrands(originalText || '', translatedText);
+        const hits = (originalText || '').match(BRAND_REGEX);
+        if (hits && hits.length) { if (!/hypnotube/i.test(out)) out = out.replace(BRAND_BAD_RE, hits[0]); }
+        else if (BRAND_BAD_TEST.test(out)) { out = out.replace(BRAND_BAD_RE, 'Hypnotube'); }
+        return out;
+    }
+    function repairBrandMistranslation() {
+        if (BRAND_BAD_TEST.test(document.title)) document.title = document.title.replace(BRAND_BAD_RE, 'Hypnotube');
+        document.querySelectorAll('.video-title-translated').forEach(sp => {
+            const t = sp.textContent;
+            if (t && BRAND_BAD_TEST.test(t)) sp.textContent = t.replace(BRAND_BAD_RE, 'Hypnotube');
+        });
+        document.querySelectorAll('[data-ht-orig-title]').forEach(el => {
+            const t = el.getAttribute('title');
+            if (t && BRAND_BAD_TEST.test(t)) el.setAttribute('title', t.replace(BRAND_BAD_RE, 'Hypnotube'));
+        });
+    }
 
     function getMsCache() {
         try { 
@@ -440,7 +528,11 @@
             const isSingle = chunk.length === 1;
             const payload = isSingle ? chunk[0] : chunk.join(SPLITTER);
             // 🚀 失败时返回 null 占位数组（保持索引对齐），让上层区分“API失败”和“谷歌拒译”
-            const fail = () => resolve(new Array(chunk.length).fill(null));
+            // 🆕 v7.1：失败时记录原因（风控/网络/超时/解析/分隔符），供状态标记展示
+            const fail = (reason) => {
+                LAST_FAIL_REASON = reason || 'unknown';
+                resolve(new Array(chunk.length).fill(null));
+            };
             
             GM_xmlhttpRequest({
                 method: 'POST',
@@ -461,20 +553,11 @@
                                       (res.responseText && (res.responseText.includes('captcha') || res.responseText.includes('unusual traffic')));
 
                     if (isBlocked) {
-                        if (!window.__ht_captcha_window || window.__ht_captcha_window.closed) {
-                            console.warn('[HT-CN] 🚨 触发 Google 翻译风控！正在打开验证窗口，请手动完成人机验证...');
-                            const captchaUrl = finalUrl.includes('/sorry/') ? finalUrl : 'https://www.google.com/sorry/index';
-                            window.__ht_captcha_window = window.open(captchaUrl, '_blank', 'width=450,height=600,scrollbars=yes');
-                            const checkClosed = setInterval(() => {
-                                if (!window.__ht_captcha_window || window.__ht_captcha_window.closed) {
-                                    clearInterval(checkClosed);
-                                    window.__ht_captcha_window = null;
-                                    console.log('[HT-CN] ✅ 验证窗口已关闭，正在重试未翻译的标题...');
-                                    setTimeout(() => translateTitlesAsync(), 1000);
-                                }
-                            }, 1000);
-                        }
-                        fail();
+                        lastBlockedAt = Date.now();   // 🆕 v7.1：面板提示「触发风控」
+                        // 🆕 v7.2：跨标签页独占打开
+                        const captchaUrl = finalUrl.includes('/sorry/') ? finalUrl : 'https://www.google.com/sorry/index';
+                        openCaptchaOnce(captchaUrl);
+                        fail('blocked');
                         return;
                     }
 
@@ -487,16 +570,18 @@
                             } else {
                                 const results = fullTranslated.split(/\s*9527\s*/);
                                 if (results.length === chunk.length) resolve(results);
-                                else fail();
+                                else fail('split');
                             }
                             return;
                         }
                     } catch (e) {
                         console.warn('[HT-CN] ⚠️ 解析 Google 响应失败:', e);
                     }
-                    fail();
+                    fail('parse');
                 },
-                onerror: fail
+                onerror: () => fail('network'),
+                ontimeout: () => fail('timeout'),
+                timeout: 20000
             });
         });
 
@@ -528,6 +613,8 @@
             if (f.length < 3) return false;
             // 跳过用户名，避免把人名翻成乱七八糟的东西
             if (window.__ht_current_username && f.includes(window.__ht_current_username)) return false;
+            // 🆕 v7.2：品牌词永远不单独送谷歌
+            if (/^hypnotube$/i.test(f.trim())) return false;
             return true;
         });
         if (!fragments.length) return text;
@@ -540,17 +627,18 @@
             const frag = fragments[i];
             let trans = firstPass[i] ? restoreBrands(frag, firstPass[i]) : null;
 
-            // 孤立重发仍被拒译 → 小写 trick + 大小写还原
+            // 孤立重发仍被拒译 → 小写 trick + 大小写还原（🆕 v7.2：过品牌保护）
             if (!trans || trans === frag) {
-                const lr = (await msTranslateBatch([frag.toLowerCase()]))[0];
-                if (lr && lr !== frag.toLowerCase()) {
-                    trans = restoreCaseFromOriginal(frag, lr);
+                const fragLow = protectBrands(frag.toLowerCase());
+                const lrRaw   = (await msTranslateBatch([fragLow]))[0];
+                if (lrRaw && lrRaw !== fragLow) {
+                    trans = restoreCaseFromOriginal(frag, guardBrands(frag, restoreBrands(frag, lrRaw)));
                 }
             }
 
             // 只有包含中文才回写，否则保留原文（如用户名、PMV 等代号）
             if (trans && trans !== frag && /[\u4e00-\u9fa5]/.test(trans)) {
-                out = out.split(frag).join(trans);
+                out = out.split(frag).join(guardBrands(frag, trans));
             }
         }
         return out;
@@ -593,6 +681,7 @@
      */
     async function translateTitlesAsync() {
         if (!state.translationEnabled) return;
+        repairBrandMistranslation();
         
         // 🚀 核心修复：脏数据清洗 (专治旧版遗留或 API 抽风导致的“假死”状态)
         // 如果发现带有 ht-ms-done 标记，但内容依然是纯英文，强制剥夺标记，让它重新参与翻译
@@ -759,14 +848,23 @@
             }
         });
 
+        // 🆕 v7.1：本轮所有待翻译目标先标记为「排队中」，用户立刻能看到哪些块在等待
+        nodesMap.forEach((items, text) => items.forEach(it => markTarget(it, 'pending', text)));
+
         const allTexts = [...new Set([...nodesMap.keys(), ...attrNodesMap.keys()])];
-        if (allTexts.length === 0) return;
+        if (allTexts.length === 0) {
+            refreshStatusStats();
+            scheduleAutoRetry();
+            return;
+        }
 
         // 🚀 核心提速：带并发限制的 Promise 池 (限制同时最多 3 个请求，完美避开 Google 瞬间并发风控)
         const CONCURRENCY_LIMIT = 3;
         const executing = new Set();
 
         const runBatch = async (batch) => {
+            // 🆕 v7.1：本批次进入「正在翻译」状态（波浪下划线 + 呼吸 + 转圈）
+            batch.forEach(text => (nodesMap.get(text) || []).forEach(it => markTarget(it, 'working', text)));
             const protectedBatch = batch.map(text => protectBrands(text));
             const results = await msTranslateBatch(protectedBatch);
             
@@ -774,8 +872,13 @@
                 const text = batch[idx];
                 const raw = results[idx];
                 
-                // 🛡️ 第 0 层：API 失败（风控/网络/分隔符断裂）→ 不碰 DOM，稍后自动重试
-                if (raw === null || raw === undefined) continue;
+                // 🛡️ 第 0 层：API 失败（风控/网络/分隔符断裂）→ 不碰文本，标红等待重试
+                if (raw === null || raw === undefined) {
+                    // 🆕 v7.1：标记「翻译失败」并写明原因，用户可一眼定位失败区块
+                    const reason = FAIL_REASON_TEXT[LAST_FAIL_REASON] || FAIL_REASON_TEXT.unknown;
+                    (nodesMap.get(text) || []).forEach(it => markTarget(it, 'failed', text, reason));
+                    continue;
+                }
                 
                 let finalResult = restoreBrands(text, raw);
                 
@@ -785,12 +888,15 @@
                 // 2. 残料二次翻译：抠出英文残料孤立重发谷歌 (全自动，零词库依赖)
                 //    整句被拒译时，这里也会把整句拆成片段逐个抢救
                 finalResult = await polishLeftovers(finalResult);
+                finalResult = guardBrands(text, finalResult);
                 
                 if (finalResult === text) {
                     // 兜底 3：确认拒译 → 打上 ht-ms-same 标记，停止无限重试
                     (nodesMap.get(text) || []).forEach(item => {
                         if (item.type === 'el') item.target.classList.add('ht-ms-done', 'ht-ms-same');
                         else if (item.type === 'text') item.target.__ms_done = true;
+                        // 🆕 v7.1：拒译 ≠ 失败，用灰色 ⊘ 标记，避免用户误以为出错
+                        markTarget(item, 'same', text, '引擎判定无需翻译');
                     });
                     (attrNodesMap.get(text) || []).forEach(item => {
                         item.el.classList.add('ht-ms-' + item.attr + '-done');
@@ -831,6 +937,9 @@
                     }
                 });
                 
+                // 🆕 v7.1：译文已回写 → 撤掉状态标记，交回蓝粉白渐变表达「已完成」
+                (nodesMap.get(text) || []).forEach(item => markTarget(item, 'done', text));
+
                 (attrNodesMap.get(text) || []).forEach(item => {
                     item.el.setAttribute(item.attr, finalResult);
                     item.el.setAttribute('data-ht-orig-' + item.attr, text);
@@ -863,9 +972,18 @@
         
         // 🚀 IO 优化：全部完成后再统一写一次 localStorage，避免频繁写盘卡顿
         setMsCache(cache);
+
+        // 🆕 v7.1：刷新状态总览，并为失败项安排自动重试
+        refreshStatusStats();
+        scheduleAutoRetry();
     }
 
     function restoreTitles() {
+        // 🆕 v7.1：关闭汉化时清除全部状态标记与自动重试计划
+        clearAllStatuses();
+        clearTimeout(autoRetryTimer);
+        autoRetryRound = 0;
+
         // 1. 还原普通元素文本 (支持被 span 包裹的元素，优先读取 data-ht-orig 防止 DOM 克隆导致引用丢失)
         document.querySelectorAll('.ht-ms-done').forEach(el => {
             if (el.__ms_replacedBy) {
@@ -909,7 +1027,493 @@
             el.removeAttribute('data-ht-orig-alt');
             el.classList.remove('ht-ms-alt-done');
         });
+
+        // 🆕 v7.1：还原后刷新统计（此时应全部归零）
+        refreshStatusStats();
     }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // § 4.2 翻译状态可视化 (v7.1 新增)
+    //      目标：让用户一眼看出「每一块内容」当前处于哪种翻译状态。
+    //        ✔ 已翻译   → 蓝粉白渐变文字（沿用原有 .video-title-translated 效果）
+    //        ◌ 正在翻译 → 蓝色波浪下划线 + 呼吸动画 + 旋转小圈
+    //        … 排队中   → 淡蓝点状下划线 + 省略号
+    //        ⚠ 翻译失败 → 玫红虚线描边 + 波浪下划线 + ⚠（可重试）
+    //        ⊘ 引擎拒译 → 灰色点状下划线 + ⊘（判定无需翻译，保留原文）
+    //
+    //      设计原则（改代码前请先读）：
+    //        1. 只写 class / data-* 与 ::after 伪元素，绝不插入真实 DOM 节点，
+    //           因此不会污染 textContent，也不会被翻译引擎误当成待翻译文本。
+    //        2. 不改 color / background，避免破坏网站原样式与渐变译文效果。
+    //        3. 一个元素可能含多段文本（评论区），采用「最坏状态优先」聚合。
+    //        4. 面板内的数字刷新不会触发翻译调度（见 § 9 的面板 mutation 过滤）。
+    // ════════════════════════════════════════════════════════════════════════
+
+    // 状态 → 装饰 class 映射
+    const ST_CLASS = {
+        pending: 'ht-st-pending',
+        working: 'ht-st-working',
+        failed:  'ht-st-failed',
+        same:    'ht-st-same'
+    };
+
+    // 状态优先级：同一元素内多段文本时，最坏的状态决定整体外观
+    const ST_RANK = { same: 1, pending: 2, working: 3, failed: 4 };
+
+    // 悬浮提示用的中文状态名
+    const ST_LABEL = {
+        pending: '排队中',
+        working: '正在翻译',
+        failed:  '翻译失败',
+        same:    '引擎拒译（保留原文）'
+    };
+
+    // 失败原因 → 人类可读文案（由 § 4.1 的 LAST_FAIL_REASON 提供）
+    const FAIL_REASON_TEXT = {
+        blocked: '触发谷歌风控，需人机验证',
+        network: '网络请求失败',
+        timeout: '请求超时',
+        parse:   '返回数据解析失败',
+        split:   '批量分隔符错位',
+        unknown: '翻译接口异常'
+    };
+
+    const AUTO_RETRY_MAX = 3;          // 失败项自动重试的最大轮数
+    let autoRetryTimer  = null;        // 自动重试定时器
+    let autoRetryRound  = 0;           // 当前已自动重试轮数
+    let docTitleStatus  = null;        // 浏览器标签页标题没有 DOM 容器，单独记账
+    let statsTimer      = null;        // 统计刷新防抖定时器
+
+    /** 取（或初始化）元素上的「翻译单元 → 状态」登记表 */
+    function unitsOf(el) {
+        if (!el.__htStUnits) el.__htStUnits = new Map();
+        return el.__htStUnits;
+    }
+
+    /** 依据登记表重算元素的聚合状态，并同步 class 与 data-* */
+    function applyAggregate(el) {
+        if (!el || el.nodeType !== 1) return;
+        const units = el.__htStUnits;
+        let best = null, bestMsg = '';
+        if (units) {
+            units.forEach(v => {
+                if (!best || ST_RANK[v.status] > ST_RANK[best]) { best = v.status; bestMsg = v.msg || ''; }
+            });
+        }
+        Object.keys(ST_CLASS).forEach(k => el.classList.remove(ST_CLASS[k]));
+        if (!best) {
+            el.removeAttribute('data-ht-status');
+            el.removeAttribute('data-ht-status-msg');
+            return;
+        }
+        el.setAttribute('data-ht-status', best);
+        if (bestMsg) el.setAttribute('data-ht-status-msg', bestMsg);
+        else el.removeAttribute('data-ht-status-msg');
+        // 开关关闭时只保留 data-*（统计仍可用），不加视觉装饰
+        if (state.statusMarksEnabled) el.classList.add(ST_CLASS[best]);
+    }
+
+    /**
+     * 登记/更新某个翻译单元的状态。
+     * @param {Element} el      承载装饰的 DOM 元素
+     * @param {string}  unitKey 翻译单元标识（这里用原文文本）
+     * @param {string}  status  pending / working / failed / same / done
+     * @param {string}  msg     附加说明（失败原因等）
+     */
+    function setUnitStatus(el, unitKey, status, msg) {
+        if (!el || el.nodeType !== 1) return;
+        const units = unitsOf(el);
+        if (!status || status === 'done') units.delete(unitKey);   // 译完即撤标记，交回渐变文字表达
+        else units.set(unitKey, { status: status, msg: msg || '' });
+        applyAggregate(el);
+    }
+
+    /** 彻底清除单个元素的状态标记 */
+    function clearStatus(el) {
+        if (!el || el.nodeType !== 1) return;
+        if (el.__htStUnits) el.__htStUnits.clear();
+        applyAggregate(el);
+    }
+
+    /** 只摘掉装饰 class，保留 data-*（状态标记开关关闭时用） */
+    function stripStatusClasses() {
+        document.querySelectorAll('.ht-st-pending,.ht-st-working,.ht-st-failed,.ht-st-same')
+            .forEach(el => Object.keys(ST_CLASS).forEach(k => el.classList.remove(ST_CLASS[k])));
+    }
+
+    /** 清除全页状态标记（关闭汉化 / 还原时调用） */
+    function clearAllStatuses() {
+        document.querySelectorAll('[data-ht-status]').forEach(clearStatus);
+        // 兜底：网站克隆 DOM 会丢失 JS 引用，这里按 class 再扫一遍
+        stripStatusClasses();
+        docTitleStatus = null;
+    }
+
+    /** 状态标记开关打开时，按 data-* 重新贴回装饰 */
+    function refreshStatusDecorations() {
+        document.querySelectorAll('[data-ht-status]').forEach(applyAggregate);
+    }
+
+    /**
+     * 把翻译引擎的目标对象映射到可标记的 DOM 元素。
+     * el        → 元素自身
+     * text      → 文本节点的父元素（评论区一段话就是若干文本节点）
+     * doc-title → 无 DOM，只记账
+     */
+    function markTarget(item, status, unitKey, msg) {
+        if (!item) return;
+        if (item.type === 'el') {
+            setUnitStatus(item.target, unitKey, status, msg);
+        } else if (item.type === 'text') {
+            // 成功回写后文本节点会被 span 取代而脱离文档，故事先缓存宿主元素
+            let host = item.target.parentNode;
+            if (host && host.nodeType === 1) item.target.__htHost = host;
+            else host = item.target.__htHost;
+            if (host && host.nodeType === 1) setUnitStatus(host, unitKey, status, msg);
+        } else if (item.type === 'doc-title') {
+            docTitleStatus = (status === 'done') ? null : status;
+        }
+        scheduleStatsRefresh();
+    }
+
+    /** 统计时排除面板自身与被视觉隐藏的原生播放列表（避免重复计数） */
+    function visibleTargets(selector) {
+        return Array.prototype.filter.call(
+            document.querySelectorAll(selector),
+            el => !el.closest('#ht-panel') && !el.closest('.pl-items')
+        );
+    }
+
+    /** 汇总全页各状态数量 */
+    function collectStats() {
+        // 卡片若自带译文 span，已在 .video-title-translated 里计过，这里要去重
+        const cardDone = visibleTargets('.ht-pl-card .title.ht-translated')
+            .filter(el => !el.querySelector('.video-title-translated')).length;
+        const s = {
+            done:    visibleTargets('.video-title-translated').length + cardDone,
+            working: visibleTargets('[data-ht-status="working"]').length,
+            pending: visibleTargets('[data-ht-status="pending"]').length,
+            failed:  visibleTargets('[data-ht-status="failed"]').length,
+            same:    visibleTargets('[data-ht-status="same"]').length
+        };
+        if (docTitleStatus && s[docTitleStatus] !== undefined) s[docTitleStatus]++;
+        return s;
+    }
+
+    /** 只在文本真正变化时写入，避免无意义的 DOM 变动 */
+    function setText(el, v) {
+        if (el && el.textContent !== String(v)) el.textContent = String(v);
+    }
+
+    /** 防抖刷新统计（翻译过程中会被高频调用） */
+    function scheduleStatsRefresh() {
+        clearTimeout(statsTimer);
+        statsTimer = setTimeout(renderStats, 150);
+    }
+    function refreshStatusStats() { scheduleStatsRefresh(); }
+
+    /** 把统计结果渲染到面板：数字、色块、重试按钮、说明文字、底部状态栏 */
+    function renderStats() {
+        if (!document.getElementById('ht-st-box')) return;
+        const s = collectStats();
+        const busy = s.working + s.pending;
+        const blockedRecently = (Date.now() - lastBlockedAt) < 60000;
+
+        setText(document.getElementById('ht-num-done'), s.done);
+        setText(document.getElementById('ht-num-work'), busy);
+        setText(document.getElementById('ht-num-fail'), s.failed);
+        setText(document.getElementById('ht-num-same'), s.same);
+
+        const workChip = document.getElementById('ht-chip-work');
+        if (workChip) workChip.classList.toggle('busy', busy > 0);
+        const failChip = document.getElementById('ht-chip-fail');
+        if (failChip) failChip.classList.toggle('alert', s.failed > 0);
+
+        // 重试按钮：无失败项时「变灰不可用」，而不是隐藏，保持界面稳定
+        const retryBtn = document.getElementById('ht-retry-btn');
+        if (retryBtn) {
+            const disabled = (s.failed === 0) || !state.translationEnabled;
+            retryBtn.disabled = disabled;
+            retryBtn.classList.toggle('disabled', disabled);
+            setText(retryBtn, s.failed > 0 ? ('重试失败项 (' + s.failed + ')') : '重试失败项');
+        }
+
+        const note = document.getElementById('ht-st-note');
+        if (note) {
+            let txt;
+            if (!state.translationEnabled)                            txt = '汉化已关闭';
+            else if (blockedRecently)                                 txt = '⚠ 触发风控 · 请完成人机验证';
+            else if (busy > 0)                                        txt = '正在翻译 ' + busy + ' 项…';
+            else if (s.failed > 0 && autoRetryRound < AUTO_RETRY_MAX)  txt = s.failed + ' 项失败 · 自动重试 ' + (autoRetryRound + 1) + '/' + AUTO_RETRY_MAX;
+            else if (s.failed > 0)                                    txt = s.failed + ' 项失败 · 请手动重试';
+            else if (s.done > 0)                                      txt = '全部完成';
+            else                                                      txt = '暂无待翻译内容';
+            setText(note, txt);
+            note.classList.toggle('warn', s.failed > 0 || blockedRecently);
+        }
+
+        // 底部状态栏联动
+        const statusText = document.getElementById('ht-status-text');
+        if (statusText) {
+            if (!state.translationEnabled && !state.hideElementsEnabled) setText(statusText, '已暂停');
+            else if (busy > 0)     setText(statusText, '翻译中 ' + busy + ' 项');
+            else if (s.failed > 0) setText(statusText, s.failed + ' 项翻译失败');
+            else                   setText(statusText, '脚本运行中');
+        }
+        const dot = document.getElementById('ht-dot');
+        if (dot) dot.classList.toggle('warn', s.failed > 0 && state.translationEnabled);
+
+        syncPlaylistCards();
+    }
+
+    /**
+     * 把原生播放列表标题的「译文 / 状态」同步到 § 15 重构出的卡片上。
+     * 重构卡片是原生节点的镜像，翻译发生在重构之后时必须靠这里补齐。
+     */
+    function syncPlaylistCards() {
+        const cards = document.querySelectorAll('.ht-pl-card .title');
+        if (!cards.length) return;
+
+        const byOrig = new Map();
+        document.querySelectorAll('.playlist-widget .pl-items .title').forEach(n => {
+            const span = n.querySelector('span[data-ht-orig]');
+            const orig = (span && span.getAttribute('data-ht-orig')) ||
+                         n.getAttribute('data-ht-orig') || n.__origText || '';
+            if (orig) byOrig.set(String(orig).trim(), n);
+        });
+
+        cards.forEach(t => {
+            // 1. 卡片自身已经译出中文（引擎直接翻的卡片）→ 只保留渐变，清掉状态
+            if (/[\u4e00-\u9fa5]/.test(t.textContent)) {
+                if (state.translationEnabled) t.classList.add('ht-translated');
+                clearStatus(t);
+                return;
+            }
+            // 2. 否则镜像原生标题的译文与状态
+            const orig = (t.getAttribute('data-ht-orig') || '').trim();
+            const n = byOrig.get(orig);
+            if (!n) return;
+            const span = n.querySelector('.video-title-translated');
+            const translated = span ? span.textContent.trim() : '';
+            if (translated && /[\u4e00-\u9fa5]/.test(translated)) {
+                t.setAttribute('data-ht-translated-text', translated);
+                if (state.translationEnabled) {
+                    setText(t, translated);
+                    t.classList.add('ht-translated');
+                }
+                clearStatus(t);
+            } else {
+                const st = n.getAttribute('data-ht-status');
+                if (state.translationEnabled && st) setUnitStatus(t, 'pl', st, n.getAttribute('data-ht-status-msg') || '');
+                else clearStatus(t);
+                t.classList.remove('ht-translated');
+            }
+        });
+    }
+
+    /** 失败项自动重试（退避递增，最多 AUTO_RETRY_MAX 轮，之后交给手动按钮） */
+    function scheduleAutoRetry() {
+        clearTimeout(autoRetryTimer);
+        if (!state.translationEnabled) { autoRetryRound = 0; return; }
+        const failed = document.querySelectorAll('[data-ht-status="failed"]').length;
+        if (failed === 0) { autoRetryRound = 0; return; }
+        if (autoRetryRound >= AUTO_RETRY_MAX) return;
+        autoRetryTimer = setTimeout(() => {
+            if (!state.translationEnabled) return;
+            // 上一轮还在飞就顺延，避免请求叠加加剧风控
+            if (document.querySelector('[data-ht-status="working"]')) { scheduleAutoRetry(); return; }
+            autoRetryRound++;
+            translateTitlesAsync();
+        }, 5000 * (autoRetryRound + 1));
+    }
+
+    /** 面板「重试失败项」按钮 */
+    function retryFailedNow() {
+        if (!state.translationEnabled) return;
+        clearTimeout(autoRetryTimer);
+        autoRetryRound = 0;
+        document.querySelectorAll('[data-ht-status="failed"]').forEach(clearStatus);
+        docTitleStatus = null;
+        translateTitlesAsync();
+        scheduleStatsRefresh();
+    }
+
+    /** 🆕 v7.4：真正的单块重试，只处理 host 内部的单元，绝不触发全页扫描 */
+    async function retrySingle(host) {
+        if (!state.translationEnabled || !host || !host.isConnected) return;
+        const isTarget = el => el.matches &&
+            (el.matches(MS_TERRITORY_SELECTORS) || el.matches('.ht-pl-card .title'));
+        const origOf = el => {
+            const sp = el.querySelector('span[data-ht-orig]');
+            return ((sp && sp.getAttribute('data-ht-orig')) ||
+                    el.getAttribute('data-ht-orig') || el.__origText || el.textContent || '').trim();
+        };
+        const elUnits = [];
+        if (isTarget(host)) elUnits.push(host);
+        else host.querySelectorAll('*').forEach(el => { if (isTarget(el)) elUnits.push(el); });
+        const nodeUnits = [];
+        if (!elUnits.length) {
+            const w = document.createTreeWalker(host, NodeFilter.SHOW_TEXT, {
+                acceptNode(n) {
+                    if (!n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+                    const p = n.parentNode;
+                    if (p.closest && p.closest('.name_normal,.name_premium,.user-name')) return NodeFilter.FILTER_REJECT;
+                    if (p.classList && p.classList.contains('video-title-translated')) return NodeFilter.FILTER_REJECT;
+                    return NodeFilter.FILTER_ACCEPT;
+                }
+            });
+            let n; while ((n = w.nextNode())) {
+                const t = n.nodeValue.trim();
+                if (t.length < 2 || /[\u4e00-\u9fa5]/.test(t)) continue;
+                nodeUnits.push(n);
+            }
+        }
+        if (!elUnits.length && !nodeUnits.length) { clearStatus(host); scheduleStatsRefresh(); return; }
+        setUnitStatus(host, '__single', 'working', '正在重试这一块…');
+        const cache = getMsCache();
+        let failed = 0;
+        const translateOne = async (orig) => {
+            if (cache[orig]) return cache[orig];
+            const raw = (await msTranslateBatch([protectBrands(orig)]))[0];
+            if (raw === null || raw === undefined) return null;
+            let out = guardBrands(orig, restoreBrands(orig, raw));
+            out = applySeasonPatterns(out);
+            out = guardBrands(orig, await polishLeftovers(out));
+            if (out && out !== orig && /[\u4e00-\u9fa5]/.test(out)) { cache[orig] = out; return out; }
+            return null;
+        };
+        for (const el of elUnits) {
+            const orig = origOf(el);
+            if (!orig) continue;
+            const result = await translateOne(orig);
+            if (!result) { failed++; continue; }
+            const sp = document.createElement('span');
+            sp.className = 'video-title-translated';
+            sp.textContent = result;
+            sp.setAttribute('data-ht-orig', orig);
+            el.innerHTML = '';
+            el.appendChild(sp);
+            el.__ms_replacedBy = sp;
+            el.__origText = orig;
+            el.classList.add('ht-ms-done');
+            el.classList.remove('ht-ms-same');
+            clearStatus(el);
+        }
+        for (const n of nodeUnits) {
+            const orig = n.__origText || n.nodeValue;
+            const key = orig.trim();
+            if (!key) continue;
+            const result = await translateOne(key);
+            if (!result) { failed++; continue; }
+            const sp = document.createElement('span');
+            sp.className = 'video-title-translated';
+            sp.textContent = orig.replace(key, result);
+            sp.setAttribute('data-ht-orig', orig);
+            n.parentNode.replaceChild(sp, n);
+            n.__ms_done = true;
+        }
+        setMsCache(cache);
+        clearStatus(host);
+        if (failed) setUnitStatus(host, '__single', 'failed', '这一块重试仍失败（' + failed + ' 段）');
+        scheduleStatsRefresh();
+    }
+
+    /**
+     * 🆕 v7.2 悬浮提示（问题1+2 合并修复）：
+     *   1. 彻底移除 Alt+单击，避免劫持浏览器「Alt+Click=下载」等保留快捷键
+     *   2. 重试入口改为提示框内的可点击按钮（失败态才显示，不干扰非失败区块）
+     *   3. 悬浮时临时静音祖先链上的原生 title 属性，避免两个气泡叠在一起
+     *   4. 提示框挂在面板内，天然被翻译遍历跳过，不污染页面文本
+     */
+    function initStatusTooltip(panel) {
+        const tip = document.createElement('div');
+        tip.id = 'ht-st-tip';
+        tip.innerHTML = '<span id="ht-st-tip-text"></span>' +
+                        '<button id="ht-st-tip-retry" type="button">重试这一块</button>';
+        panel.appendChild(tip);
+        const tipText  = tip.querySelector('#ht-st-tip-text');
+        const tipRetry = tip.querySelector('#ht-st-tip-retry');
+
+        let current = null, hideTimer = null, pinned = false, titleStash = null;
+
+        function muteNativeTitle(fromEl) {
+            if (titleStash && titleStash.el.contains(fromEl)) return;
+            restoreNativeTitle();
+            let n = fromEl;
+            while (n && n.nodeType === 1 && n !== document.documentElement) {
+                const v = n.getAttribute('title');
+                if (v) { titleStash = { el: n, value: v }; n.setAttribute('title', ''); return; }
+                n = n.parentElement;
+            }
+        }
+        function restoreNativeTitle() {
+            if (!titleStash) return;
+            const s = titleStash; titleStash = null;
+            if (s.el.isConnected && s.el.getAttribute('title') === '') s.el.setAttribute('title', s.value);
+        }
+
+        function hideTip() {
+            clearTimeout(hideTimer); hideTimer = null;
+            tip.classList.remove('show', 'interactive');
+            current = null; pinned = false;
+            restoreNativeTitle();
+        }
+        function scheduleHide() { clearTimeout(hideTimer); hideTimer = setTimeout(hideTip, 260); }
+        function placeTip(x, y) {
+            const pad = 16, w = tip.offsetWidth || 220, h = tip.offsetHeight || 30;
+            let left = x + pad, top = y + pad;
+            if (left + w > window.innerWidth - 8) left = Math.max(8, x - w - pad);
+            if (top + h > window.innerHeight - 8) top = Math.max(8, y - h - pad);
+            tip.style.left = left + 'px'; tip.style.top = top + 'px';
+        }
+
+        document.addEventListener('mouseover', e => {
+            const t = e.target;
+            if (!t || !t.closest) return;
+            if (t.closest('#ht-st-tip')) { clearTimeout(hideTimer); return; }
+            const host = t.closest('[data-ht-status]');
+            if (!host || host.closest('#ht-panel')) { if (current) scheduleHide(); return; }
+            const st = host.getAttribute('data-ht-status');
+            if (!st) { if (current) scheduleHide(); return; }
+            clearTimeout(hideTimer);
+            const msg = host.getAttribute('data-ht-status-msg');
+            let extra = '';
+            if (st === 'failed')       extra = '点右侧按钮可单独重试';
+            else if (st === 'same')    extra = '引擎判定无需翻译';
+            else if (st === 'working') extra = '正在请求翻译引擎…';
+            else if (st === 'pending') extra = '已排队，等待引擎处理';
+            setText(tipText, (ST_LABEL[st] || st) + (msg ? ' · ' + msg : '') + (extra ? ' · ' + extra : ''));
+            current = host;
+            pinned = (st === 'failed');
+            tip.classList.toggle('interactive', pinned);
+            tip.classList.add('show');
+            placeTip(e.clientX, e.clientY);
+            muteNativeTitle(t);
+        }, true);
+
+        document.addEventListener('mousemove', e => {
+            if (!current || pinned) return;
+            placeTip(e.clientX, e.clientY);
+        }, true);
+
+        document.addEventListener('mouseout', e => {
+            if (!current) return;
+            const to = e.relatedTarget;
+            if (to && to.closest && (to.closest('#ht-st-tip') || to.closest('[data-ht-status]') === current)) return;
+            scheduleHide();
+        }, true);
+
+        tip.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+        tip.addEventListener('mouseleave', () => scheduleHide());
+        window.addEventListener('scroll', () => { if (current) hideTip(); }, true);
+
+        tipRetry.addEventListener('click', e => {
+            e.preventDefault(); e.stopPropagation();
+            const host = current; hideTip();
+            if (host) retrySingle(host);
+        });
+    }
+
 
     // ════════════════════════════════════════════════════════════════════════
     // § 5  页面精简
@@ -1225,7 +1829,68 @@
         
         // 6. 左右箭头按钮 (跨性别配色)
         '.ht-pl-btn{width:36px;height:36px;border-radius:50%;background:rgba(91,206,250,0.15);border:1px solid rgba(91,206,250,0.4);color:#5BCEFA;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;transition:all 0.2s;font-size:18px;}' +
-        '.ht-pl-btn:hover{background:rgba(91,206,250,0.3);color:#fff;box-shadow:0 0 8px rgba(91,206,250,0.4);}'
+        '.ht-pl-btn:hover{background:rgba(91,206,250,0.3);color:#fff;box-shadow:0 0 8px rgba(91,206,250,0.4);}' +
+
+        // ── 🆕 v7.1 翻译状态标记（只加下划线/描边/伪元素，绝不动文字颜色与背景）──
+        '.ht-st-pending{text-decoration-line:underline;text-decoration-style:dotted;text-decoration-color:rgba(91,206,250,0.45);text-decoration-thickness:1px;text-underline-offset:3px;}' +
+        '.ht-st-pending::after{content:"…";font-size:0.85em;margin-left:4px;color:rgba(91,206,250,0.60);-webkit-text-fill-color:rgba(91,206,250,0.60);}' +
+
+        '.ht-st-working{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:rgba(91,206,250,0.85);text-decoration-thickness:1px;text-underline-offset:3px;animation:ht-st-breathe 1.4s ease-in-out infinite;}' +
+        '.ht-st-working::after{content:"";display:inline-block;width:8px;height:8px;margin-left:6px;vertical-align:middle;border-radius:50%;border:2px solid rgba(91,206,250,0.30);border-top-color:#5BCEFA;animation:ht-st-spin .75s linear infinite;}' +
+
+        '.ht-st-failed{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:rgba(255,107,129,0.90);text-decoration-thickness:1px;text-underline-offset:3px;outline:1px dashed rgba(255,107,129,0.55);outline-offset:2px;border-radius:3px;}' +
+        '.ht-st-failed::after{content:"⚠";font-size:0.85em;margin-left:5px;color:#FF6B81;-webkit-text-fill-color:#FF6B81;}' +
+
+        '.ht-st-same{text-decoration-line:underline;text-decoration-style:dotted;text-decoration-color:rgba(255,255,255,0.28);text-decoration-thickness:1px;text-underline-offset:3px;}' +
+        '.ht-st-same::after{content:"⊘";font-size:0.85em;margin-left:5px;color:rgba(255,255,255,0.38);-webkit-text-fill-color:rgba(255,255,255,0.38);}' +
+
+        '@keyframes ht-st-spin{to{transform:rotate(360deg);}}' +
+        '@keyframes ht-st-breathe{0%,100%{opacity:1;}50%{opacity:0.55;}}' +
+        '@media (prefers-reduced-motion:reduce){.ht-st-working,.ht-st-working::after,.ht-chip-work.busy i{animation:none;}}' +
+        '.ht-pl-card .title.ht-st-failed{outline-offset:1px;}' +
+
+        // ── 🆕 v7.1 面板内「翻译状态总览」──
+        '#ht-st-box{margin-top:8px;padding:9px 10px;border-radius:12px;background:linear-gradient(135deg,rgba(91,206,250,0.07),rgba(245,169,184,0.07));border:1px solid rgba(245,169,184,0.14);}' +
+        '#ht-st-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;}' +
+        '#ht-st-head .ht-st-h{font-size:11px;font-weight:700;color:rgba(255,255,255,0.75);letter-spacing:0.03em;}' +
+        '#ht-st-legend-btn{font-size:10px;color:rgba(91,206,250,0.75);cursor:pointer;border:1px solid rgba(91,206,250,0.28);border-radius:6px;padding:1px 7px;transition:all .2s;}' +
+        '#ht-st-legend-btn:hover{color:#fff;border-color:rgba(91,206,250,0.60);background:rgba(91,206,250,0.15);}' +
+        '#ht-st-chips{display:flex;gap:6px;align-items:stretch;}' +
+        '.ht-chip{flex:1 1 0;min-width:0;height:32px;box-sizing:border-box;padding:0 2px;display:flex;align-items:center;justify-content:center;gap:4px;border-radius:8px;font-size:11px;font-weight:700;line-height:1;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.55);transition:background .25s,border-color .25s,color .25s,box-shadow .25s;cursor:default;}' +
+        '.ht-chip i{font-style:normal;font-size:10px;line-height:1;width:11px;flex-shrink:0;text-align:center;display:inline-block;font-family:inherit;font-variant-emoji:text;}' +
+        '.ht-chip b{font-weight:800;font-size:11px;line-height:1;}' +
+        '.ht-chip-done{color:#c8e8ff;border-color:rgba(91,206,250,0.30);background:linear-gradient(135deg,rgba(91,206,250,0.14),rgba(245,169,184,0.14));}' +
+        '.ht-chip-work.busy{color:#5BCEFA;border-color:rgba(91,206,250,0.55);box-shadow:0 0 10px rgba(91,206,250,0.25);}' +
+        '.ht-chip-work.busy i{display:inline-block;animation:ht-st-spin .9s linear infinite;}' +
+        '.ht-chip-fail.alert{color:#FF6B81;border-color:rgba(255,107,129,0.55);background:rgba(255,107,129,0.10);}' +
+        '#ht-st-actions{display:flex;align-items:center;gap:8px;margin-top:8px;}' +
+        '#ht-retry-btn{flex-shrink:0;font-size:10.5px;font-weight:700;padding:5px 10px;border-radius:8px;cursor:pointer;border:1px solid rgba(255,107,129,0.45);background:rgba(255,107,129,0.12);color:#FF9DAD;transition:all .2s;font-family:inherit;}' +
+        '#ht-retry-btn:hover:not(:disabled){background:rgba(255,107,129,0.25);color:#fff;border-color:rgba(255,107,129,0.80);}' +
+        '#ht-retry-btn:disabled,#ht-retry-btn.disabled{opacity:0.38;cursor:not-allowed;filter:grayscale(1);}' +
+        '#ht-st-note{flex:1;min-width:0;font-size:10px;color:rgba(255,255,255,0.42);line-height:1.3;text-align:right;}' +
+        '#ht-st-note.warn{color:rgba(255,157,173,0.85);}' +
+        '#ht-st-legend{display:none;margin-top:8px;padding-top:8px;border-top:1px dashed rgba(245,169,184,0.18);}' +
+        '#ht-st-legend.show{display:block;}' +
+        '.ht-lg-row{display:flex;align-items:center;gap:7px;font-size:10px;color:rgba(255,255,255,0.50);line-height:1.7;}' +
+        '.ht-lg-demo{flex-shrink:0;width:34px;text-align:center;font-size:10px;}' +
+        '.ht-lg-done{background:linear-gradient(90deg,#5BCEFA 0%,#c8e8ff 40%,#F5A9B8 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;font-weight:800;}' +
+        '.ht-lg-work{color:#5BCEFA;text-decoration:underline wavy rgba(91,206,250,0.85);}' +
+        '.ht-lg-pending{color:rgba(91,206,250,0.65);text-decoration:underline dotted rgba(91,206,250,0.50);}' +
+        '.ht-lg-fail{color:#FF6B81;text-decoration:underline wavy rgba(255,107,129,0.90);}' +
+        '.ht-lg-same{color:rgba(255,255,255,0.45);text-decoration:underline dotted rgba(255,255,255,0.35);}' +
+        '#ht-dot.warn{background:#FF6B81;box-shadow:0 0 8px rgba(255,107,129,0.90);}' +
+
+        // ── 🆕 v7.1 状态悬浮提示（挂在面板内，不会被翻译遍历扫到）──
+        '#ht-st-tip{position:fixed;left:0;top:0;z-index:1000000;max-width:320px;padding:6px 10px;border-radius:8px;font-size:11px;line-height:1.4;color:#fff;background:linear-gradient(160deg,rgba(12,22,58,0.98),rgba(5,10,30,0.99));border:1px solid rgba(91,206,250,0.35);box-shadow:0 8px 24px rgba(0,0,0,0.55);pointer-events:none;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s;display:flex;align-items:center;gap:8px;}' +
+        '#ht-st-tip.show{opacity:1;transform:translateY(0);}' +
+        '#ht-st-tip-text{flex:1;min-width:0;}' +
+        '#ht-st-tip.interactive{pointer-events:auto;}' +
+        '#ht-st-tip-retry{display:none;flex-shrink:0;font-size:10.5px;font-weight:700;padding:3px 9px;border-radius:6px;cursor:pointer;border:1px solid rgba(255,107,129,0.55);background:rgba(255,107,129,0.18);color:#FFC2CC;font-family:inherit;}' +
+        '#ht-st-tip.interactive #ht-st-tip-retry{display:inline-block;}' +
+        '#ht-st-tip-retry:hover{background:rgba(255,107,129,0.35);color:#fff;}' +
+        '#ht-captcha-btn{flex-shrink:0;font-size:10.5px;font-weight:700;padding:5px 10px;border-radius:8px;cursor:pointer;border:1px solid rgba(91,206,250,0.45);background:rgba(91,206,250,0.12);color:#9BDCFA;transition:all .2s;font-family:inherit;}' +
+        '#ht-captcha-btn:hover{background:rgba(91,206,250,0.25);color:#fff;}'
+
     );
 
 
@@ -1264,6 +1929,15 @@
         document.getElementById('ht-slider-h').className = 'ht-slider ' + (hOn ? 'ht-slider-on-h' : 'ht-slider-off');
         document.getElementById('ht-thumb-h').className  = 'ht-thumb ' + (hOn ? 'ht-thumb-on'     : 'ht-thumb-off');
 
+        // ── 🆕 v7.1 状态标记开关行 ──
+        const sOn = state.statusMarksEnabled;
+        document.getElementById('ht-icon-s').className   = 'ht-icon '   + (sOn ? 'ht-icon-on-t'   : 'ht-icon-off-t');
+        document.getElementById('ht-label-s').className  = 'ht-label '  + (sOn ? 'ht-label-on'    : 'ht-label-off');
+        document.getElementById('ht-slider-s').className = 'ht-slider ' + (sOn ? 'ht-slider-on-t' : 'ht-slider-off');
+        document.getElementById('ht-thumb-s').className  = 'ht-thumb '  + (sOn ? 'ht-thumb-on'    : 'ht-thumb-off');
+        const legendBox = document.getElementById('ht-st-legend');
+        if (legendBox) legendBox.classList.toggle('show', !!state.statusLegendOpen);
+
         // ── 底部状态指示灯与文字 ──
         const anyOn = tOn || hOn;
         document.getElementById('ht-dot').className = anyOn ? 'active' : 'inactive';
@@ -1277,6 +1951,9 @@
         // ── 可折叠区域的 CSS class 控制展开/收起动画 ──
         const coll = document.getElementById('ht-collapsible');
         state.minimized ? coll.classList.add('minimized') : coll.classList.remove('minimized');
+
+        // 🆕 v7.1：同步刷新翻译状态总览
+        scheduleStatsRefresh();
     }
 
     /**
@@ -1303,7 +1980,7 @@
                     '<div id="ht-logo">' + LOGO_SVG + '</div>' +
                     '<div id="ht-title-wrap">' +
                         '<div id="ht-title">Hypnotube 简体中文化</div>' +
-                        '<div id="ht-subtitle">2026.08.28-version7.0</div>' +
+                        '<div id="ht-subtitle">2026.12.01-version7.2</div>' +
                     '</div>' +
                     '<div id="ht-minimize-btn" title="最小化面板">▼</div>' +
                     '<div id="ht-grip">' +
@@ -1315,7 +1992,7 @@
                     '<div id="ht-about">' +
                         '<div id="ht-about-logo">' + LOGO_SVG + '</div>' +
                         '<div id="ht-about-name">Hypnotube 简体中文化</div>' +
-                        '<div id="ht-about-ver">2026.08.28-version7.0</div>' +
+                        '<div id="ht-about-ver">2026.12.01-version7.2</div>' +
                         '<div id="ht-about-divider"></div>' +
                         '<div id="ht-about-author">作者：admin</div>' +
                         '<a id="ht-about-link" href="https://admin.com" target="_blank" rel="noopener">访问我的博客</a>' +
@@ -1353,6 +2030,47 @@
                             '</label>' +
                         '</div>' +
 
+                        // ── 🆕 v7.1 翻译状态标记开关行 ──
+                        '<div class="ht-row">' +
+                            '<div id="ht-icon-s" class="ht-icon ht-icon-on-t">🚦</div>' +
+                            '<div class="ht-label-wrap">' +
+                                '<div id="ht-label-s" class="ht-label ht-label-on">翻译状态标记</div>' +
+                                '<div class="ht-desc">翻译中/失败一目了然</div>' +
+                            '</div>' +
+                            '<label class="ht-toggle">' +
+                                '<input id="ht-status-marks" type="checkbox" checked>' +
+                                '<div id="ht-slider-s" class="ht-slider ht-slider-on-t">' +
+                                    '<div id="ht-thumb-s" class="ht-thumb ht-thumb-on"></div>' +
+                                '</div>' +
+                            '</label>' +
+                        '</div>' +
+
+                        // ── 🆕 v7.1 翻译状态总览：已完成 / 进行中 / 失败 / 拒译 ──
+                        '<div id="ht-st-box">' +
+                            '<div id="ht-st-head">' +
+                                '<span class="ht-st-h">翻译状态总览</span>' +
+                                '<span id="ht-st-legend-btn" title="展开/收起颜色图例">图例</span>' +
+                            '</div>' +
+                            '<div id="ht-st-chips">' +
+                                '<span class="ht-chip ht-chip-done" title="已翻译：蓝粉白渐变文字"><i>✓</i><b id="ht-num-done">0</b></span>' +
+                                '<span class="ht-chip ht-chip-work" id="ht-chip-work" title="正在翻译 / 排队中：蓝色波浪线+转圈"><i>◌</i><b id="ht-num-work">0</b></span>' +
+                                '<span class="ht-chip ht-chip-fail" id="ht-chip-fail" title="翻译失败：玫红虚线框+⚠，可重试"><i>⚠</i><b id="ht-num-fail">0</b></span>' +
+                                '<span class="ht-chip ht-chip-same" title="引擎拒译：灰色点线+⊘，保留原文"><i>⊘</i><b id="ht-num-same">0</b></span>' +
+                            '</div>' +
+                            '<div id="ht-st-legend">' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-done">渐变</span><span>已翻译完成</span></div>' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-work">波浪</span><span>正在翻译（呼吸+转圈）</span></div>' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-pending">点线</span><span>排队中，等待引擎</span></div>' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-fail">⚠ 框</span><span>翻译失败（悬停后点重试）</span></div>' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-same">⊘</span><span>引擎拒译，保留原文</span></div>' +
+                            '</div>' +
+                            '<div id="ht-st-actions">' +
+                                '<button id="ht-retry-btn" type="button" disabled>重试失败项</button>' +
+                                '<button id="ht-captcha-btn" type="button">人机验证</button>' +
+                                '<span id="ht-st-note">等待统计…</span>' +
+                            '</div>' +
+                        '</div>' +
+
                     '</div>' +
                     '<div id="ht-footer">' +
                         '<div id="ht-status">' +
@@ -1379,9 +2097,10 @@
             // 🚀 核心修复：同步更新重构后的播放列表卡片
             document.querySelectorAll('.ht-pl-card .title').forEach(el => {
                 if (state.translationEnabled) {
-                    // 开启汉化：添加渐变 class，显示译文
-                    el.classList.add('ht-translated');
-                    el.textContent = el.getAttribute('data-ht-translated-text') || el.textContent;
+                    // 开启汉化：只有真的译出中文才给渐变，否则交给状态标记表达
+                    const tt = el.getAttribute('data-ht-translated-text') || el.textContent;
+                    el.textContent = tt;
+                    el.classList.toggle('ht-translated', /[\u4e00-\u9fa5]/.test(tt));
                 } else {
                     // 关闭汉化：移除渐变 class，恢复原文和灰色
                     el.classList.remove('ht-translated');
@@ -1399,6 +2118,38 @@
             saveSettings();
             syncUI();
             applyHideElements();
+        });
+
+        // ── 🆕 v7.1 状态标记开关：只控制视觉装饰，不影响翻译本身 ──
+        document.getElementById('ht-status-marks').checked = state.statusMarksEnabled;
+        document.getElementById('ht-status-marks').addEventListener('change', e => {
+            state.statusMarksEnabled = e.target.checked;
+            saveSettings();
+            syncUI();
+            if (state.statusMarksEnabled) refreshStatusDecorations();
+            else stripStatusClasses();
+            scheduleStatsRefresh();
+        });
+
+        // ── 🆕 v7.1 图例展开/收起（展开状态记忆在 localStorage）──
+        document.getElementById('ht-st-legend-btn').addEventListener('click', e => {
+            e.stopPropagation();
+            state.statusLegendOpen = !state.statusLegendOpen;
+            saveSettings();
+            document.getElementById('ht-st-legend').classList.toggle('show', state.statusLegendOpen);
+        });
+
+        // ── 🆕 v7.1 一键重试所有失败项（无失败项时按钮变灰不可点）──
+        document.getElementById('ht-retry-btn').addEventListener('click', e => {
+            e.stopPropagation();
+            if (e.currentTarget.disabled) return;
+            retryFailedNow();
+        });
+
+        // ── 🆕 v7.4 手动打开人机验证窗口（不受冷却期限制）──
+        document.getElementById('ht-captcha-btn').addEventListener('click', e => {
+            e.stopPropagation();
+            openCaptchaOnce('https://www.google.com/sorry/index', true);
         });
 
         // ── 最小化按钮：阻止事件冒泡防止触发拖动，然后切换最小化状态 ──
@@ -1464,6 +2215,9 @@
 
         // 根据当前 state 同步一次初始 UI
         syncUI();
+
+        // 🆕 v7.1：初始化状态悬浮提示与 Alt+单击重试
+        initStatusTooltip(panel);
 
         // 为面板绑定拖动功能
         makeDraggable(panel);
@@ -1613,7 +2367,11 @@
         // 1. 快速过滤：只处理有“新增节点”的变动，忽略纯属性或文本内容的修改
         let hasNewNodes = false;
         for (const m of mutations) {
-            if (m.addedNodes.length > 0) { hasNewNodes = true; break; }
+            if (m.addedNodes.length === 0) continue;
+            // 🆕 v7.1：面板自身的 DOM 变化（状态数字刷新等）不参与翻译调度，避免自激循环
+            if (m.target && m.target.closest && m.target.closest('#ht-panel')) continue;
+            hasNewNodes = true;
+            break;
         }
         
         if (!hasNewNodes) return;
@@ -2276,8 +3034,10 @@
             a.href = href;
             a.className = 'ht-pl-card' + (isActive ? ' active' : '');
             
+            // 🆕 v7.1：只有真正译出中文才给渐变；未译出的用状态标记（排队/翻译中/失败）表达
             const displayTitle = isTranslating ? titleText : origTitle;
-            const titleClass = 'title' + (isTranslating ? ' ht-translated' : '');
+            const reallyTranslated = isTranslating && /[\u4e00-\u9fa5]/.test(titleText);
+            const titleClass = 'title' + (reallyTranslated ? ' ht-translated' : '');
 
             // 🛡️ 安全渲染：先构建骨架，再填充文本，防止标题中的特殊字符（如 <, >, &）破坏 HTML 结构
             a.innerHTML = `
@@ -2291,6 +3051,13 @@
             // 使用 textContent 安全赋值标题文本
             const titleDiv = a.querySelector('.title');
             titleDiv.textContent = displayTitle;
+
+            // 🆕 v7.1：未译出的卡片先继承原生标题的当前状态（无状态则视为排队中）
+            if (isTranslating && !reallyTranslated && titleEl) {
+                setUnitStatus(titleDiv, 'pl',
+                    titleEl.getAttribute('data-ht-status') || 'pending',
+                    titleEl.getAttribute('data-ht-status-msg') || '');
+            }
 
             track.appendChild(a);
             if (isActive) activeCardEl = a;
@@ -2394,7 +3161,7 @@
             characterDataOldValue: true 
         });
 
-        console.log('Hypnotube 简体中文化 2026.08.28-version7.0 已启动');
+        console.log('Hypnotube 简体中文化 2026.12.01-version7.2 已启动');
     }
 
     // 🚀 尽早绑定登录监听器，确保不会漏掉任何弹窗登录的点击
