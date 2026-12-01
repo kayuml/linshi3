@@ -413,6 +413,9 @@
     const CAPTCHA_FALLBACK_URL = 'https://www.google.com/sorry/index?continue=' + encodeURIComponent(CAPTCHA_TARGET);
     let captchaMaskEl = null;
 
+    // 🆕 v8.0.1：前向声明（函数体在 § 4.2 定义，运行时才会被调用，不存在时序问题）
+    function sweepStuckTranslations(staleMs) { return 0; }
+
     function normalizeCaptchaUrl(u) {
         if (!u) return CAPTCHA_FALLBACK_URL;
         if (u.indexOf('/sorry/') === -1) return CAPTCHA_FALLBACK_URL;
@@ -433,11 +436,25 @@
                     '<span id="ht-captcha-close" title="稍后再说">×</span>' +
                 '</div>' +
                 '<iframe id="ht-captcha-frame" src="' + url + '"></iframe>' +
-                '<div id="ht-captcha-hint">在上方完成验证后本框自动关闭；刷新页面可丢弃本次验证</div>' +
+                '<div id="ht-captcha-hint">若上方无法显示或无法勾选，请点下方按钮在新标签页完成验证，完成后本框自动关闭并恢复翻译</div>' +
+                '<div id="ht-captcha-actions"><span id="ht-captcha-tab">🌐 在新标签页打开验证页</span></div>' +
             '</div>';
         (document.body || document.documentElement).appendChild(mask);
         captchaMaskEl = mask;
-        mask.querySelector('#ht-captcha-close').addEventListener('click', hideCaptchaOverlay);
+        mask.querySelector('#ht-captcha-close').addEventListener('click', () => {
+            hideCaptchaOverlay();
+            // 🆕 v8.0.1：用户暂不验证 → 把卡在「正在翻译」的项转为可重试的失败态
+            sweepStuckTranslations();
+        });
+        mask.querySelector('#ht-captcha-tab').addEventListener('click', () => {
+            if (typeof GM_openInTab === 'function') {
+                try { GM_openInTab(url, { active: true, setParentTab: true }); } catch (err) {}
+            } else {
+                window.open(url, '_blank');
+            }
+            startCaptchaPolling();
+        });
+        startCaptchaPolling();
     }
 
     function hideCaptchaOverlay() {
@@ -446,8 +463,14 @@
 
     function finishCaptcha() {
         hideCaptchaOverlay();
+        stopCaptchaPolling();
         localStorage.setItem(CAPTCHA_DONE_KEY, String(Date.now()));
-        setTimeout(() => { if (state.translationEnabled) translateTitlesAsync(); }, 600);
+        // 🆕 v8.0.1：验证完成后，把此前卡住的「正在翻译」项立即转为可重试状态并重新调度
+        setTimeout(() => {
+            sweepStuckTranslations(0);
+            autoRetryRound = 0;
+            if (state.translationEnabled) translateTitlesAsync();
+        }, 600);
     }
 
     window.addEventListener('message', e => {
@@ -458,8 +481,60 @@
     window.addEventListener('storage', e => {
         if (e.key !== CAPTCHA_DONE_KEY) return;
         hideCaptchaOverlay();
-        setTimeout(() => { if (state.translationEnabled) translateTitlesAsync(); }, 800);
+        stopCaptchaPolling();
+        setTimeout(() => {
+            sweepStuckTranslations(0);
+            autoRetryRound = 0;
+            if (state.translationEnabled) translateTitlesAsync();
+        }, 800);
     });
+
+    // 🆕 v8.0.1：跨标签页风控锁——保证同一时刻只有一个标签页弹出人机验证框，
+    //             其余标签页监听 storage 事件，验证完成后自动恢复翻译。
+    const CAPTCHA_LOCK_KEY = 'ht_captcha_lock';
+    function openCaptchaOnce(url, fallbackToTab) {
+        try {
+            const raw = localStorage.getItem(CAPTCHA_LOCK_KEY);
+            if (raw) {
+                const lock = JSON.parse(raw);
+                // 3 分钟内已有别的标签页占据验证入口 → 本标签页静默等待
+                if (lock && Date.now() - (lock.at || 0) < 180000) return false;
+            }
+            localStorage.setItem(CAPTCHA_LOCK_KEY, JSON.stringify({ at: Date.now() }));
+        } catch (err) {}
+        if (fallbackToTab && typeof GM_openInTab === 'function') {
+            try { GM_openInTab(url, { active: true, setParentTab: true }); return true; } catch (err) {}
+        }
+        showCaptchaOverlay(url);
+        return true;
+    }
+
+    // 🆕 v8.0.1：iframe 内无法完成 Google 风控验证（X-Frame-Options 拦截）时的出口：
+    //             在新标签页打开验证页，并轮询检测 translate.googleapis.com 是否已放行。
+    let captchaPollTimer = null;
+    function startCaptchaPolling() {
+        stopCaptchaPolling();
+        captchaPollTimer = setInterval(() => {
+            GM_xmlhttpRequest({
+                method: 'GET',
+                url: 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=test',
+                timeout: 10000,
+                onload: res => {
+                    const finalUrl = res.finalUrl || res.responseURL || '';
+                    const stillBlocked = res.status === 429 || res.status === 503 ||
+                                         finalUrl.includes('/sorry/') ||
+                                         (res.responseText && (res.responseText.includes('captcha') || res.responseText.includes('unusual traffic')));
+                    if (!stillBlocked) {
+                        stopCaptchaPolling();
+                        finishCaptcha();
+                    }
+                }
+            });
+        }, 8000);
+    }
+    function stopCaptchaPolling() {
+        if (captchaPollTimer) { clearInterval(captchaPollTimer); captchaPollTimer = null; }
+    }
 
     const BRAND_BAD_RE   = /催眠\s*(?:管道|油管|管|电视|视频网|网站|tube|tv)/gi;
     const BRAND_BAD_TEST = /催眠\s*(?:管道|油管|管|电视|视频网|网站|tube|tv)/i;
@@ -520,7 +595,9 @@
         
         const SPLITTER = "\n9527\n"; 
         
-        const translateChunk = (chunk) => new Promise((resolve) => {
+        const translateChunk = (chunk) => new Promise((resolveRaw) => {
+            let settled = false;
+            const resolve = (v) => { if (!settled) { settled = true; resolveRaw(v); } };
             const isSingle = chunk.length === 1;
             const payload = isSingle ? chunk[0] : chunk.join(SPLITTER);
             // 🚀 失败时返回 null 占位数组（保持索引对齐），让上层区分“API失败”和“谷歌拒译”
@@ -577,8 +654,12 @@
                 },
                 onerror: () => fail('network'),
                 ontimeout: () => fail('timeout'),
+                onabort: () => fail('timeout'),          // 🆕 v8.0.1：请求被中断也要落地，避免批次永远悬挂
                 timeout: 20000
             });
+            // 🆕 v8.0.1：兜底保险——即使 GM 接口异常没有触发任何回调，也在 25s 后强制失败，
+            //             防止 runBatch 永远 await 导致状态卡在「正在翻译」
+            setTimeout(() => fail('timeout'), 25000);
         });
 
         const chunkResults = await Promise.all(chunks.map(translateChunk));
@@ -672,12 +753,63 @@
         return result;
     }
 
+    let msRunSeq = 0;        // 🆕 v8.0.1：运行代次，用于让被取代的旧批次自行退出
+    let msRunning = false;   // 🆕 v8.0.1：并发保护，避免多个翻译循环互相覆盖标记
+    let msPendingRerun = false;
+
     /**
      * 异步翻译主函数
      */
     async function translateTitlesAsync() {
         if (!state.translationEnabled) return;
         repairBrandMistranslation();
+
+        // 🆕 v8.0.1：先清扫上一轮遗留的卡死标记，再开始本轮
+        sweepStuckTranslations();
+
+        // 🆕 v8.0.1：并发保护——已有批次在飞时不重复启动，结束后自动补跑一轮
+        if (msRunning) { msPendingRerun = true; return; }
+        msRunning = true;
+        const mySeq = ++msRunSeq;
+        try {
+            await translatePass(mySeq);
+        } finally {
+            msRunning = false;
+            if (msPendingRerun && state.translationEnabled) {
+                msPendingRerun = false;
+                setTimeout(() => { if (state.translationEnabled) translateTitlesAsync(); }, 300);
+            }
+        }
+    }
+
+    /**
+     * 🆕 v8.0.1：清扫「卡死」的状态标记（修复页面永远显示「正在翻译」的核心）。
+     * MutationObserver 每 800ms 就会重跑一轮翻译，上一轮还停留在
+     * pending/working 的项若长时间没有更新（请求被风控挂起、DOM 被克隆等），
+     * 状态就再也无人改写，页面会一直卡在「正在翻译」。
+     * 这里把超时的 pending/working 统一转为 failed（可重试）状态。
+     */
+    function sweepStuckTranslationsImpl(staleMs) {
+        const timeout = staleMs || 45000;
+        let swept = 0;
+        document.querySelectorAll('[data-ht-status="pending"],[data-ht-status="working"]').forEach(el => {
+            const units = el.__htStUnits;
+            if (!units) return;
+            units.forEach((v, key) => {
+                if (v.status === 'pending' || v.status === 'working') {
+                    if (!(v.at > 0) || Date.now() - v.at > timeout) {
+                        units.set(key, { status: 'failed', msg: FAIL_REASON_TEXT[LAST_FAIL_REASON] || '翻译超时未完成，可点击重试', at: Date.now() });
+                        swept++;
+                    }
+                }
+            });
+            applyAggregate(el);
+        });
+        if (swept > 0) scheduleStatsRefresh();
+        return swept;
+    }
+
+    async function translatePass(myRunSeq) {
         
         // 🚀 核心修复：脏数据清洗 (专治旧版遗留或 API 抽风导致的“假死”状态)
         // 如果发现带有 ht-ms-done 标记，但内容依然是纯英文，强制剥夺标记，让它重新参与翻译
@@ -859,10 +991,13 @@
         const executing = new Set();
 
         const runBatch = async (batch) => {
+            // 🆕 v8.0.1：新一轮翻译已启动 → 旧批次立即退出，不再改写任何状态标记
+            if (msRunSeq !== myRunSeq) return;
             // 🆕 v7.1：本批次进入「正在翻译」状态（波浪下划线 + 呼吸 + 转圈）
             batch.forEach(text => (nodesMap.get(text) || []).forEach(it => markTarget(it, 'working', text)));
             const protectedBatch = batch.map(text => protectBrands(text));
             const results = await msTranslateBatch(protectedBatch);
+            if (msRunSeq !== myRunSeq) return;   // 🆕 v8.0.1：请求回来后先验代次，过期批次直接丢弃结果
             
             for (let idx = 0; idx < batch.length; idx++) {
                 const text = batch[idx];
@@ -1120,7 +1255,7 @@
         if (!el || el.nodeType !== 1) return;
         const units = unitsOf(el);
         if (!status || status === 'done') units.delete(unitKey);   // 译完即撤标记，交回渐变文字表达
-        else units.set(unitKey, { status: status, msg: msg || '' });
+        else units.set(unitKey, { status: status, msg: msg || '', at: Date.now() });   // 🆕 v8.0.1：记录时间戳供超时清扫
         applyAggregate(el);
     }
 
@@ -1158,6 +1293,7 @@
      */
     function markTarget(item, status, unitKey, msg) {
         if (!item) return;
+        // 🆕 v8.0.1：任何状态写入都视为「心跳」，重置该单元的超时计时（at 由 setUnitStatus 刷新）
         if (item.type === 'el') {
             setUnitStatus(item.target, unitKey, status, msg);
         } else if (item.type === 'text') {
@@ -1307,7 +1443,16 @@
         clearTimeout(autoRetryTimer);
         if (!state.translationEnabled) { autoRetryRound = 0; return; }
         const failed = document.querySelectorAll('[data-ht-status="failed"]').length;
-        if (failed === 0) { autoRetryRound = 0; return; }
+        if (failed === 0) {
+            autoRetryRound = 0;
+            // 🆕 v8.0.1：仍有排队/翻译中的项时，安排一次延迟复查（顺带清扫卡死标记），
+            //             避免最后一轮遗留的 working 标记永远停留在页面上
+            if (document.querySelector('[data-ht-status="pending"],[data-ht-status="working"]')) {
+                clearTimeout(autoRetryTimer);
+                autoRetryTimer = setTimeout(() => { if (state.translationEnabled) translateTitlesAsync(); }, 60000);
+            }
+            return;
+        }
         if (autoRetryRound >= AUTO_RETRY_MAX) return;
         autoRetryTimer = setTimeout(() => {
             if (!state.translationEnabled) return;
@@ -1706,8 +1851,7 @@
         '#ht-panel .ht-lg-pending{color:rgba(91,206,250,0.70);text-decoration:underline dotted rgba(91,206,250,0.55);}' +
         '#ht-panel .ht-lg-fail{color:#FF8E9E;text-decoration:underline wavy rgba(255,107,129,0.90);}' +
         '#ht-panel .ht-lg-same{color:rgba(255,255,255,0.48);text-decoration:underline dotted rgba(255,255,255,0.38);}' +
-        '#ht-panel #ht-dot.warn{background:#FF6B81;box-shadow:0 0 8px rgba(255,107,129,0.90);}'
-
+        '#ht-panel #ht-dot.warn{background:#FF6B81;box-shadow:0 0 8px rgba(255,107,129,0.90);}' +
 
         // ── v8.0 验证弹窗遮罩（iframe 内嵌）──
         '#ht-captcha-mask{position:fixed;inset:0;z-index:1000002;display:flex;align-items:center;justify-content:center;background:rgba(4,7,18,0.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}' +
@@ -1719,6 +1863,9 @@
         '#ht-captcha-close:hover{color:#fff;background:rgba(255,107,129,0.25);border-color:rgba(255,107,129,0.60);}' +
         '#ht-captcha-frame{display:block;width:100%;height:500px;border:0;background:#fff;}' +
         '#ht-captcha-hint{padding:8px 14px 12px;font-size:10.5px;color:rgba(155,220,250,0.65);text-align:center;}' +
+        '#ht-captcha-actions{display:flex;justify-content:center;padding:0 14px 14px;}' +
+        '#ht-captcha-tab{cursor:pointer;font-size:12px;font-weight:700;color:#0A122B;background:linear-gradient(90deg,#5BCEFA,#F5A9B8);padding:8px 18px;border-radius:999px;transition:filter .18s,transform .18s;}' +
+        '#ht-captcha-tab:hover{filter:brightness(1.12);transform:translateY(-1px);}'
     );
 
 
